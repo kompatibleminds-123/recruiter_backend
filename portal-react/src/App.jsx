@@ -24719,15 +24719,20 @@ function PortalApp({ token, onLogout }) {
 
   async function saveClientMasterBrandedCvFormat(brandedCvFormat) {
     if (!isSettingsAdmin || !selectedClientMaster?.id) return;
+    const nextFormat = String(brandedCvFormat || "").trim() === "intelligence_report" ? "intelligence_report" : "standard";
+    const clientId = String(selectedClientMaster.id || "").trim();
+    setClientRecords((current) => (Array.isArray(current) ? current.map((item) => (
+      String(item?.id || "").trim() === clientId ? { ...item, brandedCvFormat: nextFormat } : item
+    )) : current));
     try {
       setClientMasterActionBusy("cv_format");
       const result = await api("/company/clients", token, "PATCH", {
-        clientId: selectedClientMaster.id,
+        clientId,
         currentName: selectedClientMaster.name,
         nextName: selectedClientMaster.name,
-        brandedCvFormat
+        brandedCvFormat: nextFormat
       });
-      setClientRecords((current) => mergeClientRecordsByIdentity(current, [result]));
+      setClientRecords((current) => mergeClientRecordsByIdentity(current, [{ ...result, brandedCvFormat: result?.brandedCvFormat || nextFormat }]));
       setStatus("loginClientRename", "Client branded CV format saved.", "ok");
     } catch (error) {
       setStatus("loginClientRename", String(error?.message || error), "error");
