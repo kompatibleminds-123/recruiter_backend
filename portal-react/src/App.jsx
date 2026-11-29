@@ -6045,6 +6045,58 @@ function Section({ kicker, title, children, className = "", sectionRef = null })
   );
 }
 
+function CandidateIntelligencePreview({ candidates = [], jobs = [], onBack }) {
+  const [candidateId, setCandidateId] = useState("");
+  const [jobId, setJobId] = useState("");
+  const [generatedAt, setGeneratedAt] = useState("");
+  const candidateOptions = useMemo(() => (Array.isArray(candidates) ? candidates : [])
+    .filter((candidate) => String(candidate?.id || "").trim())
+    .sort((left, right) => String(left?.name || "").localeCompare(String(right?.name || ""))), [candidates]);
+  const jobOptions = useMemo(() => (Array.isArray(jobs) ? jobs : [])
+    .filter((job) => String(job?.id || "").trim())
+    .sort((left, right) => String(left?.title || left?.role || "").localeCompare(String(right?.title || right?.role || ""))), [jobs]);
+  const selectedCandidate = candidateOptions.find((candidate) => String(candidate?.id || "") === candidateId) || null;
+  const selectedJob = jobOptions.find((job) => String(job?.id || "") === jobId) || null;
+  const hasSelection = Boolean(selectedCandidate && selectedJob);
+
+  return <div className="page-grid">
+    <Section kicker="Admin-only preview" title="Candidate Intelligence Report">
+      <p className="muted">This is an isolated proof workspace. It does not change assessments, Captured Notes, client settings, branded CVs, emails or PDFs.</p>
+      <div className="form-grid" style={{ marginTop: 14 }}>
+        <label>
+          <span>Candidate</span>
+          <select value={candidateId} onChange={(event) => { setCandidateId(event.target.value); setGeneratedAt(""); }}>
+            <option value="">Select a candidate</option>
+            {candidateOptions.map((candidate) => <option key={`intelligence-candidate-${candidate.id}`} value={String(candidate.id)}>{candidate.name || candidate.email || candidate.id}</option>)}
+          </select>
+        </label>
+        <label>
+          <span>JD / role</span>
+          <select value={jobId} onChange={(event) => { setJobId(event.target.value); setGeneratedAt(""); }}>
+            <option value="">Select a JD / role</option>
+            {jobOptions.map((job) => <option key={`intelligence-job-${job.id}`} value={String(job.id)}>{job.title || job.role || job.id}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="button-row" style={{ marginTop: 14 }}>
+        <button type="button" disabled={!hasSelection} onClick={() => setGeneratedAt(new Date().toLocaleString())}>Generate safe preview</button>
+        <button type="button" className="ghost-btn" onClick={onBack}>Back to Admin Settings</button>
+      </div>
+    </Section>
+    {generatedAt && selectedCandidate && selectedJob ? <Section kicker="Preview only" title="Report inputs">
+      <div className="item-card compact-card">
+        <div className="two-col">
+          <div><strong>Candidate</strong><div className="muted">{selectedCandidate.name || "Name unavailable"}</div></div>
+          <div><strong>Role</strong><div className="muted">{selectedJob.title || selectedJob.role || "Role unavailable"}</div></div>
+          <div><strong>Experience</strong><div className="muted">{selectedCandidate.experience || selectedCandidate.totalExperience || "Not available"}</div></div>
+          <div><strong>Location</strong><div className="muted">{selectedCandidate.location || "Not available"}</div></div>
+        </div>
+      </div>
+      <p className="muted" style={{ marginTop: 12 }}>Preview generated at {generatedAt}. The next phase will add a factual, editable AI draft here only after approval.</p>
+    </Section> : null}
+  </div>;
+}
+
 function getIndicatorLabelByKey(fieldKey = "") {
   const key = String(fieldKey || "").trim();
   const hit = PRESET_INDICATOR_LIBRARY.find((item) => String(item?.key || "") === key);
@@ -13673,6 +13725,7 @@ function PortalApp({ token, onLogout }) {
       pathname === "/dashboard" ||
       pathname === "/captured-notes" ||
       pathname === "/interview" ||
+      pathname === "/admin-settings/candidate-intelligence" ||
       forceCore ||
       forceAll);
     const needsDatabaseCandidates = pathname === "/candidates" || forceAll;
@@ -32072,6 +32125,10 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                         <div className="admin-cat-head"><span className="admin-cat-icon"><PortalIcon name="settings" /></span><strong>AI Settings</strong></div>
                         <div className="muted">Interview panel AI parsing controls.</div>
                       </article>
+                      <article className="item-card compact-card admin-cat-card" role="button" tabIndex={0} onClick={() => navigate("/admin-settings/candidate-intelligence")} onKeyDown={(e) => { if (e.key === "Enter") navigate("/admin-settings/candidate-intelligence"); }}>
+                        <div className="admin-cat-head"><span className="admin-cat-icon"><PortalIcon name="checklist" /></span><strong>Candidate Intelligence</strong></div>
+                        <div className="muted">Safe preview workspace. Nothing is shared or saved.</div>
+                      </article>
                       <article className="item-card compact-card admin-cat-card" role="button" tabIndex={0} onClick={() => navigate("/admin-settings/resume-formatting")} onKeyDown={(e) => { if (e.key === "Enter") navigate("/admin-settings/resume-formatting"); }}>
                         <div className="admin-cat-head"><span className="admin-cat-icon"><PortalIcon name="template" /></span><strong>Resume Formatting</strong></div>
                         <div className="muted">Header, footer, and watermark defaults with overlap-safe limits.</div>
@@ -32088,6 +32145,10 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                   </div>
                 </Section>
               </div>
+            } />
+
+            <Route path="/admin-settings/candidate-intelligence" element={
+              !isSettingsAdmin ? <FeatureLockedSection title="Candidate Intelligence" /> : <CandidateIntelligencePreview candidates={state.candidates} jobs={state.jobs} onBack={() => navigate("/admin-settings")} />
             } />
 
             <Route path="/admin-settings/audit-log" element={
