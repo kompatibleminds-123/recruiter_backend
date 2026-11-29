@@ -8785,7 +8785,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
         return;
       }
       if (activeTab === "candidate-campaigns" || activeTab === "campaigns") {
-        await loadCampaigns();
+        await Promise.all([loadCampaigns(), loadTemplates()]);
         return;
       }
       if (activeTab === "queue") {
@@ -8808,7 +8808,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
       return;
     }
     if (tab === "candidate-campaigns" || tab === "campaigns" || tab === "queue") {
-      await loadCampaigns();
+      await Promise.all([loadCampaigns(), loadTemplates()]);
     }
   }, [activeTab, loadCampaigns, loadContactSummary, loadOverview, loadProspects, loadTemplates]);
 
@@ -8917,6 +8917,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
   }, [activeTab, templateDraft.subject, templateGreeting, templateHtmlContent, templatePreviewProspectId, token]);
 
   const activeCampaign = campaigns.find((item) => String(item.id) === String(selectedCampaignId)) || null;
+  const activeCampaignTemplate = templates.find((item) => String(item?.campaign_id || "") === String(selectedCampaignId || "")) || null;
   const templateLabelOptions = Array.from(new Set(
     campaigns.map((item) => String(item?.category || "").trim()).filter(Boolean)
   )).sort((a, b) => a.localeCompare(b));
@@ -10067,6 +10068,11 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
               <div className="campaign-summary-eyebrow">Selected sales campaign</div>
               <div className="campaign-summary-title">{activeCampaign.name || "Untitled campaign"}</div>
               <div className="muted">{`Tag: ${activeCampaign.category || "No tag"}  ·  Sender: ${marketingSenderOptions.find((item) => String(item?.id || "") === String(activeCampaign?.sender_user_id || ""))?.label || "Default sender"}`}</div>
+              <div className="muted" style={{ marginTop: 6 }}>
+                {activeCampaignTemplate
+                  ? `Email template: ${activeCampaignTemplate.template_name || "Untitled template"} · Subject: ${activeCampaignTemplate.subject || "No subject"}`
+                  : "Email template: Not added yet"}
+              </div>
             </div>
             <button className="ghost-btn" type="button" disabled={saving} onClick={() => void duplicateSalesCampaign(activeCampaign)}>Reuse template for new contacts</button>
           </div>
@@ -10090,9 +10096,9 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
               <strong>1. Add contacts</strong><span>Upload CSV or Excel</span>
             </button>
             <button className="campaign-action-card ghost-btn" type="button" onClick={() => navigate(`/marketing/templates?campaignId=${encodeURIComponent(String(activeCampaign?.id || ""))}`)}>
-              <strong>2. Email template</strong><span>Create or edit message</span>
+              <strong>2. Email template</strong><span>{activeCampaignTemplate ? `${activeCampaignTemplate.template_name || "Template ready"} · ${activeCampaignTemplate.subject || "No subject"}` : "Create or edit message"}</span>
             </button>
-            <button className="campaign-action-card campaign-send-action" disabled={saving} onClick={() => void (async () => {
+            <button className="campaign-action-card campaign-send-action" disabled={saving || !activeCampaignTemplate} onClick={() => void (async () => {
               setSaving(true);
               try {
                 await launchSelectedProspectsNow();
@@ -10101,7 +10107,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
               } finally {
                 setSaving(false);
               }
-            })()}><strong>{saving ? "Creating campaign..." : "3. Send with Brevo"}</strong><span>Creates a new Brevo send</span></button>
+            })()}><strong>{saving ? "Creating campaign..." : "3. Send with Brevo"}</strong><span>{activeCampaignTemplate ? `Using: ${activeCampaignTemplate.template_name || activeCampaignTemplate.subject || "Saved template"}` : "Add an email template first"}</span></button>
             </> : <button type="button" className="campaign-action-card" onClick={() => {
               setCampaignCsvImportMode("library");
               campaignCsvFileInputRef.current?.click();
