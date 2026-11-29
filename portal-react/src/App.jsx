@@ -8349,49 +8349,6 @@ function JourneyModal({ open, title = "Journey", text = "", loading = false, onC
   );
 }
 
-function CandidateIntelligenceReviewModal({ open, busy = false, report = null, candidateName = "", error = "", onClose, onSave, onApprove }) {
-  const [draft, setDraft] = useState({});
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    setDraft({ ...(report?.edited_content || report?.generated_content || {}) });
-    setSaving(false);
-  }, [open, report]);
-
-  if (!open) return null;
-  const update = (key, value) => setDraft((current) => ({ ...current, [key]: value }));
-  const updateList = (key, value) => update(key, String(value || "").split("\n").map((item) => item.trim()).filter(Boolean));
-  const content = draft && typeof draft === "object" ? draft : {};
-  return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose?.(); }}>
-      <section className="modal-card" role="dialog" aria-modal="true" aria-label="Candidate Intelligence Report" style={{ width: "min(940px, calc(100vw - 28px))", maxHeight: "calc(100vh - 28px)", overflow: "auto" }}>
-        <div className="modal-header">
-          <div><span className="eyebrow">CANDIDATE INTELLIGENCE</span><h2>{candidateName || "Candidate"}</h2></div>
-          <button type="button" className="icon-button" onClick={onClose} disabled={saving} aria-label="Close">×</button>
-        </div>
-        {busy ? <div className="empty-state">Preparing a factual draft from the CV and assessment. This can take a moment.</div> : null}
-        {error ? <div className="status-note error">{error}</div> : null}
-        {!busy && !error ? <div className="form-grid" style={{ paddingTop: 8 }}>
-          <label className="full-span"><span>Professional overview</span><textarea rows={4} value={String(content.professionalOverview || "")} onChange={(event) => update("professionalOverview", event.target.value)} /></label>
-          <label><span>Current company</span><input value={String(content.currentOrganisation || "")} onChange={(event) => update("currentOrganisation", event.target.value)} /></label>
-          <label><span>Current designation</span><input value={String(content.currentDesignation || "")} onChange={(event) => update("currentDesignation", event.target.value)} /></label>
-          <label><span>Total experience</span><input value={String(content.totalExperience || "")} onChange={(event) => update("totalExperience", event.target.value)} /></label>
-          <label><span>Relevant experience</span><input value={String(content.relevantExperience || "")} onChange={(event) => update("relevantExperience", event.target.value)} /></label>
-          <label className="full-span"><span>Expertise — one item per line</span><textarea rows={4} value={(Array.isArray(content.expertise) ? content.expertise : []).join("\n")} onChange={(event) => updateList("expertise", event.target.value)} /></label>
-          <label className="full-span"><span>Experience highlights — one item per line</span><textarea rows={5} value={(Array.isArray(content.experienceHighlights) ? content.experienceHighlights : []).join("\n")} onChange={(event) => updateList("experienceHighlights", event.target.value)} /></label>
-          <label className="full-span"><span>Consultant observations — only client-facing notes</span><textarea rows={4} value={(Array.isArray(content.consultantObservations) ? content.consultantObservations : []).join("\n")} onChange={(event) => updateList("consultantObservations", event.target.value)} /></label>
-        </div> : null}
-        <div className="modal-actions">
-          <button type="button" className="button secondary" onClick={onClose} disabled={saving}>Close</button>
-          {!busy && !error ? <button type="button" className="button primary" disabled={saving} onClick={async () => { setSaving(true); try { await onSave?.(draft); } finally { setSaving(false); } }}>{saving ? "Saving..." : "Save draft"}</button> : null}
-          {!busy && !error ? <button type="button" className="button primary" disabled={saving} onClick={async () => { setSaving(true); try { await onApprove?.(draft); } finally { setSaving(false); } }}>{saving ? "Saving..." : "Approve for client share"}</button> : null}
-        </div>
-      </section>
-    </div>
-  );
-}
-
 const DASHBOARD_FILTER_STORAGE_KEY = "recruitdesk_portal_dashboard_filters_v1";
 const DASHBOARD_SNAPSHOT_STORAGE_KEY = "recruitdesk_portal_dashboard_snapshot_v1";
 const DASHBOARD_AGENDA_SNAPSHOT_STORAGE_KEY = "recruitdesk_portal_dashboard_agenda_snapshot_v1";
@@ -10993,8 +10950,6 @@ function PortalApp({ token, onLogout }) {
   const clientShareSelectionRef = useRef(null);
   const [directShareHistory, setDirectShareHistory] = useState({ to: [], cc: [] });
   const [selectedAssessmentIds, setSelectedAssessmentIds] = useState([]);
-  const [candidateIntelligenceModal, setCandidateIntelligenceModal] = useState({ open: false, busy: false, report: null, assessment: null, candidateName: "", error: "" });
-  const [candidateIntelligenceReportIds, setCandidateIntelligenceReportIds] = useState({});
   const [databaseProfileItem, setDatabaseProfileItem] = useState(null);
   const [clientShareCvLinks, setClientShareCvLinks] = useState({});
   const [clientShareCvLinkState, setClientShareCvLinkState] = useState({});
@@ -11115,7 +11070,6 @@ function PortalApp({ token, onLogout }) {
         aboutCompany: String(item?.aboutCompany || item?.about_company || "").trim(),
         publicCompanyLine: String(item?.publicCompanyLine || item?.public_company_line || "").trim(),
         publicPostingTitle: String(item?.publicPostingTitle || item?.public_posting_title || item?.publicTitle || item?.public_title || "").trim(),
-        brandedCvFormat: String(item?.brandedCvFormat || item?.branded_cv_format || "standard").trim() === "intelligence_report" ? "intelligence_report" : "standard",
         presetLabel: String(item?.presetLabel || item?.preset_label || "").trim(),
         presetColumns: String(item?.presetColumns || item?.preset_columns || "").trim(),
         presetUpdatedAt: String(item?.presetUpdatedAt || item?.preset_updated_at || "").trim(),
@@ -11157,7 +11111,6 @@ function PortalApp({ token, onLogout }) {
           aboutCompany: item.aboutCompany || existing.aboutCompany || "",
           publicCompanyLine: item.publicCompanyLine || existing.publicCompanyLine || "",
           publicPostingTitle: item.publicPostingTitle || existing.publicPostingTitle || "",
-          brandedCvFormat: item.brandedCvFormat || existing.brandedCvFormat || "standard",
           presetLabel: item.presetLabel || existing.presetLabel || "",
           presetColumns: item.presetColumns || existing.presetColumns || "",
           presetUpdatedAt: item.presetUpdatedAt || existing.presetUpdatedAt || "",
@@ -16280,7 +16233,6 @@ function PortalApp({ token, onLogout }) {
       }),
       linkedin: item.linkedinUrl || linkedCandidate?.linkedin || linkedCandidateDraft?.linkedin || "",
       jd_title: item.jdTitle || "",
-      job_id: resolveRowJobId(item),
       client_name: item.clientName || "",
       outcome: item.candidateStatus || "",
       assessment_status: item.candidateStatus || "",
@@ -16346,9 +16298,7 @@ function PortalApp({ token, onLogout }) {
           if (item.email) params.set("candidate_email", String(item.email));
           if (item.jd_title) params.set("jd_title", String(item.jd_title));
           if (item.name) params.set("candidate_name", String(item.name));
-	          const reportId = String(candidateIntelligenceReportIds[shareKey] || "").trim();
-	          if (reportId) params.set("candidate_intelligence_report_id", reportId);
-          if (reportId || isAssessmentShareBrandedCvEnabled(item)) params.set("branded", "1");
+          if (isAssessmentShareBrandedCvEnabled(item)) params.set("branded", "1");
 	          const result = await api(`/company/share-cv-link${params.toString() ? `?${params.toString()}` : ""}`, token);
           return [shareKey, result.url, "ready", fingerprint];
         } catch {
@@ -20673,7 +20623,6 @@ function PortalApp({ token, onLogout }) {
       recruiterNotes: "",
       standardQuestions: "",
       jdShortcuts: "",
-      brandedCvFormat: "use_client_default",
       isArchived: false,
       archivedAt: null,
       archivedBy: "",
@@ -20721,7 +20670,6 @@ function PortalApp({ token, onLogout }) {
       recruiterNotes: String(job.recruiterNotes || ""),
       standardQuestions: String(job.standardQuestions || ""),
       jdShortcuts: String(job.jdShortcuts || ""),
-      brandedCvFormat: String(job.brandedCvFormat || job.branded_cv_format || "use_client_default"),
       isArchived: Boolean(job.isArchived),
       archivedAt: job.archivedAt || null,
       archivedBy: String(job.archivedBy || ""),
@@ -23319,9 +23267,7 @@ function PortalApp({ token, onLogout }) {
         if (item.email) params.set("candidate_email", String(item.email));
         if (item.jd_title) params.set("jd_title", String(item.jd_title));
         if (item.name) params.set("candidate_name", String(item.name));
-        const reportId = String(candidateIntelligenceReportIds[shareKey] || "").trim();
-        if (reportId) params.set("candidate_intelligence_report_id", reportId);
-        if (reportId || isAssessmentShareBrandedCvEnabled(item)) params.set("branded", "1");
+        if (isAssessmentShareBrandedCvEnabled(item)) params.set("branded", "1");
         const result = await api(`/company/share-cv-link${params.toString() ? `?${params.toString()}` : ""}`, token);
         return [shareKey, String(result?.url || "").trim(), "ready"];
       } catch {
@@ -24205,7 +24151,7 @@ function PortalApp({ token, onLogout }) {
         const key = String(item.cv_key || "").trim();
         const directUrl = String(item.cv_url || "").trim();
         const filename = String(item.cv_filename || "").trim();
-        const wantsBranded = Boolean(candidateIntelligenceReportIds[shareKey]) || isAssessmentShareBrandedCvEnabled(item);
+        const wantsBranded = isAssessmentShareBrandedCvEnabled(item);
         if (wantsBranded && !signedUrl) {
           throw new Error(`Branded CV link is still not ready for ${String(item.name || item.candidate_name || "selected profile").trim() || "selected profile"}. Please retry once.`);
         }
@@ -24280,34 +24226,6 @@ function PortalApp({ token, onLogout }) {
       return;
     }
     setSelectedAssessmentIds((current) => (current.includes(id) ? current : [...current, id]));
-  }
-
-  async function prepareCandidateIntelligenceReport(assessment = {}) {
-    const linkedCandidate = resolveAssessmentLinkedCandidate(assessment);
-    const candidateId = String(linkedCandidate?.id || assessment?.candidateId || assessment?.candidate_id || "").trim();
-    const jobId = resolveRowJobId(assessment);
-    if (!candidateId || !jobId) {
-      setStatus("clientShare", "This profile needs both a linked candidate and JD before an Intelligence Report can be prepared.", "error");
-      return;
-    }
-    setCandidateIntelligenceModal({ open: true, busy: true, report: null, assessment, candidateName: String(assessment?.candidateName || linkedCandidate?.name || "Candidate").trim(), error: "" });
-    try {
-      const result = await api("/company/candidate-intelligence/prepare", token, "POST", {
-        candidateId,
-        jobId,
-        assessmentId: String(assessment?.id || "").trim()
-      });
-      if (result?.action === "standard_cv") {
-        await setAssessmentShareBrandedCv(assessment, true);
-        setCandidateIntelligenceModal({ open: false, busy: false, report: null, assessment: null, candidateName: "", error: "" });
-        setStatus("clientShare", String(result?.reason || "Standard Branded CV selected for this assessment."), "ok");
-        return;
-      }
-      if (!result?.report) throw new Error("The report draft is not ready yet. Please try again shortly.");
-      setCandidateIntelligenceModal((current) => ({ ...current, busy: false, report: result.report }));
-    } catch (error) {
-      setCandidateIntelligenceModal((current) => ({ ...current, busy: false, error: String(error?.message || error || "Could not prepare report.") }));
-    }
   }
 
   function isAssessmentShareBrandedCvEnabled(assessment = {}) {
@@ -24710,30 +24628,6 @@ function PortalApp({ token, onLogout }) {
       });
       setClientRecords((current) => mergeClientRecordsByIdentity(current, [result]));
       setStatus("loginClientRename", "Client billing details saved.", "ok");
-    } catch (error) {
-      setStatus("loginClientRename", String(error?.message || error), "error");
-    } finally {
-      setClientMasterActionBusy("");
-    }
-  }
-
-  async function saveClientMasterBrandedCvFormat(brandedCvFormat) {
-    if (!isSettingsAdmin || !selectedClientMaster?.id) return;
-    const nextFormat = String(brandedCvFormat || "").trim() === "intelligence_report" ? "intelligence_report" : "standard";
-    const clientId = String(selectedClientMaster.id || "").trim();
-    setClientRecords((current) => (Array.isArray(current) ? current.map((item) => (
-      String(item?.id || "").trim() === clientId ? { ...item, brandedCvFormat: nextFormat } : item
-    )) : current));
-    try {
-      setClientMasterActionBusy("cv_format");
-      const result = await api("/company/clients", token, "PATCH", {
-        clientId,
-        currentName: selectedClientMaster.name,
-        nextName: selectedClientMaster.name,
-        brandedCvFormat: nextFormat
-      });
-      setClientRecords((current) => mergeClientRecordsByIdentity(current, [{ ...result, brandedCvFormat: result?.brandedCvFormat || nextFormat }]));
-      setStatus("loginClientRename", "Client branded CV format saved.", "ok");
     } catch (error) {
       setStatus("loginClientRename", String(error?.message || error), "error");
     } finally {
@@ -30561,14 +30455,10 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                                   {selectedAssessmentIds.includes(String(item.id)) ? (
                                     <button
                                       type="button"
-                                      className={`checkbox-pill checkbox-pill--soft${isAssessmentShareBrandedCvEnabled(item) ? " active" : ""}`}
+                                      className="checkbox-pill checkbox-pill--soft"
                                       aria-pressed={isAssessmentShareBrandedCvEnabled(item)}
                                       onClick={() => {
-                                        if (isAssessmentShareBrandedCvEnabled(item)) {
-                                          void setAssessmentShareBrandedCv(item, false);
-                                          return;
-                                        }
-                                        void prepareCandidateIntelligenceReport(item);
+                                        void setAssessmentShareBrandedCv(item, !isAssessmentShareBrandedCvEnabled(item));
                                       }}
                                     >
                                       <span className="checkbox-pill__box" aria-hidden="true">
@@ -31872,21 +31762,6 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                       </div>
                     ) : null}
                   </label>
-                  {isSettingsAdmin ? (
-                    <label>
-                      <span>Branded CV format</span>
-                      <select
-                        disabled={jobDraftReadOnly || jobActionBusy}
-                        value={jobDraft.brandedCvFormat || "use_client_default"}
-                        onChange={(e) => setJobDraft((current) => ({ ...current, brandedCvFormat: e.target.value }))}
-                      >
-                        <option value="use_client_default">Use Client Default</option>
-                        <option value="standard">Standard Branded CV</option>
-                        <option value="intelligence_report">Branded CV with Intelligence Report</option>
-                      </select>
-                      <span className="field-help">Admin-only. This JD setting overrides the client default when saved.</span>
-                    </label>
-                  ) : null}
                   <label><span>Location</span><input disabled={jobDraftReadOnly || jobActionBusy} value={jobDraft.location} onChange={(e) => setJobDraft((c) => ({ ...c, location: e.target.value }))} placeholder="Mumbai / Bengaluru / Remote" /></label>
                   <label><span>Work mode</span><select disabled={jobDraftReadOnly || jobActionBusy} value={jobDraft.workMode} onChange={(e) => setJobDraft((c) => ({ ...c, workMode: e.target.value }))}><option value="">Not specified</option><option value="Remote">Remote</option><option value="Hybrid">Hybrid</option><option value="Work from office">Work from office</option></select></label>
                   {isSettingsAdmin && hasSaasUnlimitedAccess && !jobDraftReadOnly ? (
@@ -33249,7 +33124,6 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                           <label><span>GSTIN</span><input disabled={!isSettingsAdmin} value={clientMasterBillingDraft.gstin} onChange={(e) => setClientMasterBillingDraft((current) => ({ ...current, gstin: e.target.value.toUpperCase() }))} /></label>
                           <label><span>State</span><input disabled={!isSettingsAdmin} value={clientMasterBillingDraft.state} onChange={(e) => setClientMasterBillingDraft((current) => ({ ...current, state: e.target.value }))} /></label>
                           <label><span>State code</span><input disabled={!isSettingsAdmin} value={clientMasterBillingDraft.stateCode} onChange={(e) => setClientMasterBillingDraft((current) => ({ ...current, stateCode: e.target.value }))} /></label>
-                          <label><span>Branded CV format</span><select disabled={!isSettingsAdmin || !!clientMasterActionBusy} value={selectedClientMaster.brandedCvFormat || "standard"} onChange={(e) => void saveClientMasterBrandedCvFormat(e.target.value)}><option value="standard">Standard Branded CV</option><option value="intelligence_report">Branded CV with Intelligence Report</option></select><span className="field-help">Admin-only default for this client. Individual JDs can override it.</span></label>
                           <label className="span-all"><span>Billing address</span><textarea rows="3" disabled={!isSettingsAdmin} value={clientMasterBillingDraft.address} onChange={(e) => setClientMasterBillingDraft((current) => ({ ...current, address: e.target.value }))} /></label>
                         </div>
                         <div className="button-row tight">
@@ -34452,45 +34326,6 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
         loading={Boolean(assessmentJourneyModal.loading)}
         onClose={() => setAssessmentJourneyModal({ open: false, title: "", text: "" })}
         onCopy={() => copyText(assessmentJourneyModal.text)}
-      />
-      <CandidateIntelligenceReviewModal
-        open={Boolean(candidateIntelligenceModal.open)}
-        busy={Boolean(candidateIntelligenceModal.busy)}
-        report={candidateIntelligenceModal.report}
-        candidateName={candidateIntelligenceModal.candidateName}
-        error={candidateIntelligenceModal.error}
-        onClose={() => setCandidateIntelligenceModal({ open: false, busy: false, report: null, assessment: null, candidateName: "", error: "" })}
-        onSave={async (editedContent) => {
-          const reportId = String(candidateIntelligenceModal?.report?.id || "").trim();
-          if (!reportId) return;
-          try {
-            const saved = await api(`/company/candidate-intelligence/${encodeURIComponent(reportId)}`, token, "PATCH", { editedContent, status: "draft" });
-            setCandidateIntelligenceModal((current) => ({ ...current, report: saved, error: "" }));
-            setStatus("clientShare", "Candidate Intelligence Report draft saved. It has not been sent.", "ok");
-          } catch (error) {
-            setCandidateIntelligenceModal((current) => ({ ...current, error: String(error?.message || error || "Could not save report.") }));
-          }
-        }}
-        onApprove={async (editedContent) => {
-          const reportId = String(candidateIntelligenceModal?.report?.id || "").trim();
-          if (!reportId) return;
-          try {
-            const saved = await api(`/company/candidate-intelligence/${encodeURIComponent(reportId)}`, token, "PATCH", { editedContent, status: "approved" });
-            const candidateId = String(saved?.candidate_id || candidateIntelligenceModal?.report?.candidate_id || "").trim();
-            if (candidateId) {
-              setCandidateIntelligenceReportIds((current) => ({ ...current, [candidateId]: String(saved.id || reportId) }));
-              setClientShareCvLinks((current) => { const next = { ...(current || {}) }; delete next[candidateId]; return next; });
-              setClientShareCvLinkState((current) => { const next = { ...(current || {}) }; delete next[candidateId]; return next; });
-            }
-            if (candidateIntelligenceModal.assessment) {
-              await setAssessmentShareBrandedCv(candidateIntelligenceModal.assessment, true);
-            }
-            setCandidateIntelligenceModal((current) => ({ ...current, report: saved, error: "" }));
-            setStatus("clientShare", "Report approved. The next client share will attach it as the first page of the branded CV.", "ok");
-          } catch (error) {
-            setCandidateIntelligenceModal((current) => ({ ...current, error: String(error?.message || error || "Could not approve report.") }));
-          }
-        }}
       />
       <ClientFeedbackModal open={Boolean(clientFeedbackItem)} item={clientFeedbackItem} onClose={() => setClientFeedbackItem(null)} onSave={(payload) => void saveClientFeedback(payload)} />
     </div>

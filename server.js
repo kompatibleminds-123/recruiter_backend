@@ -9,13 +9,6 @@ const { extractHistoricalInvoice, getHistoricalInvoiceText, normalizeAiInvoiceFi
 const { buildJobBooleanFingerprint, generateJobBooleanOptions, getCachedJobBooleanState } = require("./src/job-boolean");
 const { parseCandidatePayload } = require("./src/parser");
 const { callOpenAiJsonSchema, callOpenAiQuestions, normalizeCandidateFileWithAi, normalizeCandidateWithAi, extractLinkedInAssistFromScreenshotWithAi } = require("./src/ai");
-const {
-  CV_FORMATS,
-  resolveEffectiveCvFormat,
-  buildCandidateIntelligenceSource,
-  candidateIntelligenceSchema,
-  buildCandidateIntelligencePrompt
-} = require("./src/candidate-intelligence");
 const { parseCandidateHybrid } = require("./src/hybrid-candidate-service");
 const { storeUploadedFile, loadStoredFile, deleteStoredFile } = require("./src/storage");
 const {
@@ -2263,74 +2256,6 @@ async function buildBrandedPdfBuffer({
 
   const bytes = await outDoc.save();
   return { buffer: Buffer.from(bytes), brandedFallbackUsed: false };
-}
-
-function candidateIntelligencePdfLines(value, font, size, width) {
-  const words = String(value || "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
-  const lines = [];
-  let line = "";
-  words.forEach((word) => {
-    const proposed = line ? `${line} ${word}` : word;
-    if (line && font.widthOfTextAtSize(proposed, size) > width) {
-      lines.push(line);
-      line = word;
-    } else {
-      line = proposed;
-    }
-  });
-  if (line) lines.push(line);
-  return lines;
-}
-
-async function buildCandidateIntelligencePdfBuffer({ brandedCvBuffer, report = {}, candidateName = "Candidate", companyName = "Your Company" } = {}) {
-  if (!pdfLib) throw new Error("PDF report dependency missing.");
-  const { PDFDocument, StandardFonts, rgb } = pdfLib;
-  if (!Buffer.isBuffer(brandedCvBuffer) || !brandedCvBuffer.length) throw new Error("Branded CV PDF is required.");
-  const sourcePdf = await PDFDocument.load(brandedCvBuffer);
-  const outputPdf = await PDFDocument.create();
-  const page = outputPdf.addPage([595.28, 841.89]);
-  const regular = await outputPdf.embedFont(StandardFonts.Helvetica);
-  const bold = await outputPdf.embedFont(StandardFonts.HelveticaBold);
-  const navy = rgb(0.06, 0.16, 0.31);
-  const blue = rgb(0.02, 0.49, 0.7);
-  const muted = rgb(0.28, 0.39, 0.5);
-  const margin = 48;
-  const width = page.getWidth() - margin * 2;
-  let y = 790;
-  const addParagraph = (text, size = 10.5, color = muted, font = regular, gap = 5) => {
-    const lines = candidateIntelligencePdfLines(text, font, size, width);
-    lines.slice(0, 8).forEach((line) => { page.drawText(line, { x: margin, y, size, font, color }); y -= size * 1.45; });
-    y -= gap;
-  };
-  const addList = (items = []) => {
-    (Array.isArray(items) ? items : []).slice(0, 6).forEach((item) => {
-      const lines = candidateIntelligencePdfLines(item, regular, 10.2, width - 18);
-      lines.slice(0, 3).forEach((line, index) => {
-        if (index === 0) page.drawCircle({ x: margin + 4, y: y + 3, size: 2, color: blue });
-        page.drawText(line, { x: margin + 14, y, size: 10.2, font: regular, color: muted });
-        y -= 14.5;
-      });
-      y -= 2;
-    });
-  };
-  const content = report && typeof report === "object" ? report : {};
-  page.drawRectangle({ x: 0, y: 786, width: page.getWidth(), height: 55, color: navy });
-  page.drawText(String(companyName || "Your Company").trim().toUpperCase(), { x: margin, y: 814, size: 9, font: bold, color: rgb(0.85, 0.94, 1) });
-  page.drawText("CANDIDATE INTELLIGENCE REPORT", { x: margin, y: 798, size: 16, font: bold, color: rgb(1, 1, 1) });
-  page.drawText(String(candidateName || "Candidate").trim(), { x: margin, y: 760, size: 20, font: bold, color: navy });
-  const subtitle = [content.currentDesignation, content.currentOrganisation, content.totalExperience].filter(Boolean).join("  •  ");
-  if (subtitle) { page.drawText(subtitle, { x: margin, y: 742, size: 10, font: regular, color: muted, maxWidth: width }); }
-  y = 710;
-  page.drawText("PROFESSIONAL OVERVIEW", { x: margin, y, size: 9, font: bold, color: blue }); y -= 18;
-  addParagraph(content.professionalOverview, 10.5);
-  if (y > 530 && Array.isArray(content.expertise) && content.expertise.length) { page.drawText("EXPERTISE", { x: margin, y, size: 9, font: bold, color: blue }); y -= 18; addList(content.expertise); }
-  if (y > 350 && Array.isArray(content.experienceHighlights) && content.experienceHighlights.length) { page.drawText("EXPERIENCE HIGHLIGHTS", { x: margin, y, size: 9, font: bold, color: blue }); y -= 18; addList(content.experienceHighlights); }
-  if (y > 170 && Array.isArray(content.qualifications) && content.qualifications.length) { page.drawText("QUALIFICATIONS", { x: margin, y, size: 9, font: bold, color: blue }); y -= 18; addList(content.qualifications); }
-  if (y > 85 && Array.isArray(content.consultantObservations) && content.consultantObservations.length) { page.drawText("CONSULTANT OBSERVATIONS", { x: margin, y, size: 9, font: bold, color: blue }); y -= 18; addList(content.consultantObservations); }
-  page.drawText("Prepared from the candidate CV and assessment information. Confidential.", { x: margin, y: 28, size: 8, font: regular, color: muted });
-  const cvPages = await outputPdf.copyPages(sourcePdf, sourcePdf.getPageIndices());
-  cvPages.forEach((cvPage) => outputPdf.addPage(cvPage));
-  return Buffer.from(await outputPdf.save());
 }
 
 async function loadAttachmentFromUrl(url = "", fallbackName = "cv.pdf", mimeType = "") {
@@ -7294,63 +7219,6 @@ async function supabaseTableFetchAll(tableName, query = "", options = {}) {
     if (batch.length < pageSize) break;
   }
   return rows;
-}
-
-function candidateIntelligenceClientKey(value = "") {
-  return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
-}
-
-async function getCandidateIntelligenceSettings(companyId) {
-  const rows = await supabaseTableFetch(
-    "candidate_intelligence_report_settings",
-    `?select=*&company_id=eq.${encodeURIComponent(String(companyId || "").trim())}&limit=1`
-  ).catch(() => []);
-  return rows?.[0] || {
-    enabled: false,
-    monthly_generation_limit: 100,
-    monthly_budget_inr: 0
-  };
-}
-
-async function resolveCandidateIntelligenceContext({ actor, candidateId, jobId, assessmentId = "" }) {
-  const [candidate, jobs, clients] = await Promise.all([
-    getVisibleCandidateForActor(actor, candidateId),
-    listCompanyJobs(actor.companyId, actor.id, { includeArchived: true, viewerRole: actor.role, includeJobShortcuts: false }),
-    getCompanyClients(actor.companyId)
-  ]);
-  const job = (jobs || []).find((item) => String(item?.id || "").trim() === String(jobId || "").trim());
-  if (!job) throw new Error("JD not found in this company.");
-  const linkedAssessmentId = String(assessmentId || candidate?.assessment_id || candidate?.assessmentId || "").trim();
-  const assessment = linkedAssessmentId
-    ? await getAssessmentById({ companyId: actor.companyId, assessmentId: linkedAssessmentId }).catch(() => null)
-    : null;
-  const clientName = String(job?.clientName || job?.client_name || assessment?.clientName || candidate?.client_name || "").trim();
-  const client = (clients || []).find((item) => candidateIntelligenceClientKey(item?.name) === candidateIntelligenceClientKey(clientName)) || null;
-  return { candidate, job, assessment, client, clientName };
-}
-
-async function findCurrentCandidateIntelligenceReport({ companyId, candidateId, jobId, clientName }) {
-  const rows = await supabaseTableFetch(
-    "candidate_intelligence_reports",
-    `?select=*&company_id=eq.${encodeURIComponent(String(companyId || "").trim())}&candidate_id=eq.${encodeURIComponent(String(candidateId || "").trim())}&job_id=eq.${encodeURIComponent(String(jobId || "").trim())}&client_name=eq.${encodeURIComponent(String(clientName || "").trim())}&status=in.(generating,draft,approved)&order=updated_at.desc&limit=1`
-  ).catch(() => []);
-  return rows?.[0] || null;
-}
-
-async function candidateIntelligenceMonthUsage(companyId) {
-  const monthStart = new Date();
-  monthStart.setUTCDate(1);
-  monthStart.setUTCHours(0, 0, 0, 0);
-  const rows = await supabaseTableFetch(
-    "candidate_intelligence_reports",
-    `?select=id,input_tokens,output_tokens,estimated_cost_inr&company_id=eq.${encodeURIComponent(String(companyId || "").trim())}&generated_at=gte.${encodeURIComponent(monthStart.toISOString())}&status=in.(draft,approved)&limit=5000`
-  ).catch(() => []);
-  return (rows || []).reduce((total, row) => ({
-    reports: total.reports + 1,
-    inputTokens: total.inputTokens + Number(row?.input_tokens || 0),
-    outputTokens: total.outputTokens + Number(row?.output_tokens || 0),
-    estimatedCostInr: total.estimatedCostInr + Number(row?.estimated_cost_inr || 0)
-  }), { reports: 0, inputTokens: 0, outputTokens: 0, estimatedCostInr: 0 });
 }
 
 function normalizeApplicantPhoneForMatch(value) {
@@ -17852,46 +17720,6 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === "GET" && requestUrl.pathname === "/company/candidate-intelligence/settings") {
-    try {
-      const actor = await requireSessionUser(getBearerToken(req));
-      if (String(actor.role || "").toLowerCase() !== "admin") throw new Error("Only an admin can view Intelligence Report settings.");
-      const settings = await getCandidateIntelligenceSettings(actor.companyId);
-      const usage = await candidateIntelligenceMonthUsage(actor.companyId);
-      sendJson(res, 200, { ok: true, result: { settings, usage } });
-    } catch (error) {
-      sendJson(res, 400, { ok: false, error: String(error.message || error) });
-    }
-    return;
-  }
-
-  if (req.method === "PATCH" && requestUrl.pathname === "/company/candidate-intelligence/settings") {
-    try {
-      const actor = await requireSessionUser(getBearerToken(req));
-      if (String(actor.role || "").toLowerCase() !== "admin") throw new Error("Only an admin can update Intelligence Report settings.");
-      const body = await readJsonBody(req);
-      const existing = await getCandidateIntelligenceSettings(actor.companyId);
-      const monthlyLimit = Math.max(1, Math.min(5000, Number(body.monthlyGenerationLimit ?? body.monthly_generation_limit ?? existing.monthly_generation_limit ?? 100) || 100));
-      const monthlyBudget = Math.max(0, Number(body.monthlyBudgetInr ?? body.monthly_budget_inr ?? existing.monthly_budget_inr ?? 0) || 0);
-      const rows = await supabaseTableFetch("candidate_intelligence_report_settings", "?on_conflict=company_id&select=*", {
-        method: "POST",
-        body: {
-          company_id: actor.companyId,
-          enabled: body.enabled === undefined ? Boolean(existing.enabled) : Boolean(body.enabled),
-          monthly_generation_limit: monthlyLimit,
-          monthly_budget_inr: monthlyBudget,
-          updated_at: new Date().toISOString(),
-          updated_by: actor.id
-        },
-        prefer: "resolution=merge-duplicates,return=representation"
-      });
-      sendJson(res, 200, { ok: true, result: rows?.[0] || null });
-    } catch (error) {
-      sendJson(res, 400, { ok: false, error: String(error.message || error) });
-    }
-    return;
-  }
-
   if (req.method === "POST" && req.url === "/company/clients") {
     try {
       const actor = await requireSessionUser(getBearerToken(req));
@@ -17904,7 +17732,6 @@ const server = http.createServer(async (req, res) => {
         aboutCompany: String(body.aboutCompany || body.about_company || "").trim(),
         publicCompanyLine: String(body.publicCompanyLine || body.public_company_line || "").trim(),
         publicPostingTitle: String(body.publicPostingTitle || body.public_posting_title || "").trim(),
-        brandedCvFormat: String(body.brandedCvFormat || body.branded_cv_format || "standard").trim(),
         presetLabel: String(body.presetLabel || body.preset_label || "").trim(),
         presetColumns: String(body.presetColumns || body.preset_columns || "").trim(),
         billingLegalName: String(body.billingLegalName || body.billing_legal_name || "").trim(),
@@ -17935,7 +17762,6 @@ const server = http.createServer(async (req, res) => {
         aboutCompany: body.aboutCompany,
         publicCompanyLine: body.publicCompanyLine,
         publicPostingTitle: body.publicPostingTitle,
-        brandedCvFormat: body.brandedCvFormat ?? body.branded_cv_format,
         presetLabel: body.presetLabel,
         presetColumns: body.presetColumns,
         billingLegalName: body.billingLegalName,
@@ -23371,156 +23197,6 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === "POST" && requestUrl.pathname === "/company/candidate-intelligence/prepare") {
-    try {
-      const actor = await requireSessionUser(getBearerToken(req));
-      const body = await readJsonBody(req);
-      const candidateId = String(body?.candidateId || body?.candidate_id || "").trim();
-      const jobId = String(body?.jobId || body?.job_id || "").trim();
-      const assessmentId = String(body?.assessmentId || body?.assessment_id || "").trim();
-      if (!candidateId || !jobId) throw new Error("candidateId and jobId are required.");
-
-      const context = await resolveCandidateIntelligenceContext({ actor, candidateId, jobId, assessmentId });
-      const effectiveFormat = resolveEffectiveCvFormat({ client: context.client || {}, job: context.job || {} });
-      if (effectiveFormat !== CV_FORMATS.INTELLIGENCE_REPORT) {
-        sendJson(res, 200, { ok: true, result: { format: CV_FORMATS.STANDARD, action: "standard_cv" } });
-        return;
-      }
-
-      const settings = await getCandidateIntelligenceSettings(actor.companyId);
-      if (!settings.enabled) {
-        sendJson(res, 200, { ok: true, result: { format: CV_FORMATS.STANDARD, action: "standard_cv", reason: "Intelligence Reports are currently disabled by an administrator." } });
-        return;
-      }
-
-      const existing = await findCurrentCandidateIntelligenceReport({
-        companyId: actor.companyId,
-        candidateId,
-        jobId,
-        clientName: context.clientName
-      });
-      if (existing) {
-        sendJson(res, 200, { ok: true, result: { format: CV_FORMATS.INTELLIGENCE_REPORT, action: existing.status === "generating" ? "generating" : "review", report: existing, reused: true } });
-        return;
-      }
-
-      const usage = await candidateIntelligenceMonthUsage(actor.companyId);
-      const limit = Math.max(1, Number(settings.monthly_generation_limit || 100));
-      if (usage.reports >= limit) {
-        sendJson(res, 200, { ok: true, result: { format: CV_FORMATS.STANDARD, action: "standard_cv", reason: "Monthly Intelligence Report limit has been reached." } });
-        return;
-      }
-      const budget = Number(settings.monthly_budget_inr || 0);
-      if (budget > 0 && usage.estimatedCostInr >= budget) {
-        sendJson(res, 200, { ok: true, result: { format: CV_FORMATS.STANDARD, action: "standard_cv", reason: "Monthly Intelligence Report budget has been reached." } });
-        return;
-      }
-
-      const source = buildCandidateIntelligenceSource(context);
-      const reportId = crypto.randomUUID();
-      const now = new Date().toISOString();
-      try {
-        await supabaseTableFetch("candidate_intelligence_reports", "?select=id", {
-          method: "POST",
-          body: {
-            id: reportId,
-            company_id: actor.companyId,
-            candidate_id: candidateId,
-            client_id: context.client?.id || null,
-            client_name: context.clientName,
-            job_id: jobId,
-            assessment_id: context.assessment?.id || assessmentId || null,
-            status: "generating",
-            source_fingerprint: source.fingerprint,
-            generated_by: actor.id,
-            last_modified_by: actor.id,
-            last_modified_at: now,
-            created_at: now,
-            updated_at: now
-          },
-          prefer: "return=minimal"
-        });
-      } catch (error) {
-        const concurrent = await findCurrentCandidateIntelligenceReport({ companyId: actor.companyId, candidateId, jobId, clientName: context.clientName });
-        if (concurrent) {
-          sendJson(res, 200, { ok: true, result: { format: CV_FORMATS.INTELLIGENCE_REPORT, action: concurrent.status === "generating" ? "generating" : "review", report: concurrent, reused: true } });
-          return;
-        }
-        throw error;
-      }
-
-      try {
-        const generated = await callOpenAiJsonSchema({
-          apiKey: String(process.env.OPENAI_API_KEY || "").trim(),
-          model: String(process.env.CANDIDATE_INTELLIGENCE_MODEL || "gpt-4.1-mini").trim(),
-          prompt: buildCandidateIntelligencePrompt(source),
-          schemaName: "candidate_intelligence_report",
-          schema: candidateIntelligenceSchema(),
-          maxAttempts: 1
-        });
-        const rows = await supabaseTableFetch("candidate_intelligence_reports", `?id=eq.${encodeURIComponent(reportId)}&company_id=eq.${encodeURIComponent(actor.companyId)}&select=*`, {
-          method: "PATCH",
-          body: {
-            status: "draft",
-            generated_content: generated,
-            generated_at: new Date().toISOString(),
-            ai_model: String(process.env.CANDIDATE_INTELLIGENCE_MODEL || "gpt-4.1-mini").trim(),
-            updated_at: new Date().toISOString(),
-            last_modified_at: new Date().toISOString()
-          },
-          prefer: "return=representation"
-        });
-        sendJson(res, 200, { ok: true, result: { format: CV_FORMATS.INTELLIGENCE_REPORT, action: "review", report: rows?.[0] || null, reused: false } });
-      } catch (error) {
-        await supabaseTableFetch("candidate_intelligence_reports", `?id=eq.${encodeURIComponent(reportId)}&company_id=eq.${encodeURIComponent(actor.companyId)}`, {
-          method: "PATCH",
-          body: { status: "failed", error_message: String(error?.message || error || "Generation failed."), updated_at: new Date().toISOString() },
-          prefer: "return=minimal"
-        }).catch(() => null);
-        throw error;
-      }
-    } catch (error) {
-      sendJson(res, 400, { ok: false, error: String(error.message || error) });
-    }
-    return;
-  }
-
-  if (req.method === "PATCH" && /^\/company\/candidate-intelligence\/[^/]+$/.test(requestUrl.pathname)) {
-    try {
-      const actor = await requireSessionUser(getBearerToken(req));
-      const reportId = String(requestUrl.pathname.replace(/^\/company\/candidate-intelligence\//, "")).trim();
-      const body = await readJsonBody(req);
-      if (!reportId) throw new Error("Report ID is required.");
-      const editedContent = body?.editedContent ?? body?.edited_content;
-      if (!editedContent || typeof editedContent !== "object" || Array.isArray(editedContent)) {
-        throw new Error("Edited report content is required.");
-      }
-      const status = ["draft", "approved"].includes(String(body?.status || "draft").trim())
-        ? String(body.status).trim()
-        : "draft";
-      const rows = await supabaseTableFetch(
-        "candidate_intelligence_reports",
-        `?id=eq.${encodeURIComponent(reportId)}&company_id=eq.${encodeURIComponent(actor.companyId)}&select=*`,
-        {
-          method: "PATCH",
-          body: {
-            edited_content: editedContent,
-            status,
-            last_modified_at: new Date().toISOString(),
-            last_modified_by: actor.id,
-            updated_at: new Date().toISOString()
-          },
-          prefer: "return=representation"
-        }
-      );
-      if (!rows?.[0]) throw new Error("Candidate Intelligence Report not found.");
-      sendJson(res, 200, { ok: true, result: rows[0] });
-    } catch (error) {
-      sendJson(res, 400, { ok: false, error: String(error.message || error) });
-    }
-    return;
-  }
-
   if (req.method === "GET" && /^\/company\/candidates\/[^/]+\/cv$/.test(requestUrl.pathname)) {
     try {
       const actor = await requireSessionUser(getBearerTokenFromRequest(req, requestUrl));
@@ -23614,30 +23290,14 @@ const server = http.createServer(async (req, res) => {
           route: "/shared/cv",
           forceDownload: false
         });
-        let sharedBuffer = branded.buffer;
-        const reportId = String(payload.candidateIntelligenceReportId || "").trim();
-        if (reportId) {
-          const reports = await supabaseTableFetch(
-            "candidate_intelligence_reports",
-            `?id=eq.${encodeURIComponent(reportId)}&company_id=eq.${encodeURIComponent(scopedCompanyId)}&candidate_id=eq.${encodeURIComponent(payloadCandidateId)}&status=eq.approved&select=edited_content,generated_content`
-          ).catch(() => []);
-          const report = reports?.[0] || null;
-          if (!report) throw new Error("Candidate Intelligence Report is not approved for sharing.");
-          sharedBuffer = await buildCandidateIntelligencePdfBuffer({
-            brandedCvBuffer: branded.buffer,
-            report: report.edited_content && Object.keys(report.edited_content).length ? report.edited_content : report.generated_content,
-            candidateName: String(payload.candidateName || candidate?.name || "Candidate").trim(),
-            companyName: String(payload.companyName || "Your Company").trim()
-          });
-        }
         if (branded?.brandedFallbackUsed) {
           console.warn("[branded-cv] branded_fallback_used=true route=/shared/cv");
         }
-        sendConditionalBuffer(req, res, 200, sharedBuffer, {
+        sendConditionalBuffer(req, res, 200, branded.buffer, {
           "Content-Type": branded.contentType || "application/pdf",
           "Content-Disposition": branded.contentDisposition,
           "Cache-Control": branded.cacheControl || "private, max-age=0, must-revalidate",
-          "ETag": reportId ? `"${sha256Hex(sharedBuffer)}"` : branded.etag,
+          "ETag": branded.etag,
           "X-Branded-Fallback-Used": branded.brandedFallbackUsed ? "1" : "0"
         });
         return;
@@ -23789,15 +23449,7 @@ const server = http.createServer(async (req, res) => {
       if (!fileProvider && !fileKey && !fileUrl) {
         throw new Error("CV file not available for this candidate.");
       }
-      const requestedReportId = String(requestUrl.searchParams.get("candidate_intelligence_report_id") || "").trim();
-      if (requestedReportId) {
-        const reports = await supabaseTableFetch(
-          "candidate_intelligence_reports",
-          `?id=eq.${encodeURIComponent(requestedReportId)}&company_id=eq.${encodeURIComponent(actor.companyId)}&candidate_id=eq.${encodeURIComponent(String(candidate?.id || candidateId || "").trim())}&status=eq.approved&select=id`
-        ).catch(() => []);
-        if (!reports?.[0]) throw new Error("Selected Candidate Intelligence Report is not approved for this candidate.");
-      }
-      const wantBranded = requestedReportId || ["1", "true", "yes"].includes(String(requestUrl.searchParams.get("branded") || "").trim().toLowerCase());
+      const wantBranded = ["1", "true", "yes"].includes(String(requestUrl.searchParams.get("branded") || "").trim().toLowerCase());
       const sharedSettings = wantBranded ? await getCompanySharedExportPresets(actor.companyId).catch(() => ({})) : {};
       const resumeFormatting = sharedSettings?.resumeFormatting && typeof sharedSettings.resumeFormatting === "object"
         ? sharedSettings.resumeFormatting
@@ -23811,7 +23463,6 @@ const server = http.createServer(async (req, res) => {
         headerLine: buildResumeHeaderLineFromCandidate(candidate || {}, resumeFormatting),
         companyName: String(actor?.companyName || actor?.company_name || "Your Company").trim() || "Your Company",
         branded: wantBranded,
-        candidateIntelligenceReportId: requestedReportId,
         fileProvider,
         fileKey,
         fileUrl,
@@ -23884,15 +23535,7 @@ const server = http.createServer(async (req, res) => {
       if (!fileProvider && !fileKey && !fileUrl) {
         throw new Error("CV file not available for sharing.");
       }
-      const requestedReportId = String(requestUrl.searchParams.get("candidate_intelligence_report_id") || "").trim();
-      if (requestedReportId) {
-        const reports = await supabaseTableFetch(
-          "candidate_intelligence_reports",
-          `?id=eq.${encodeURIComponent(requestedReportId)}&company_id=eq.${encodeURIComponent(actor.companyId)}&candidate_id=eq.${encodeURIComponent(String(matchedCandidate?.id || candidateId || "").trim())}&status=eq.approved&select=id`
-        ).catch(() => []);
-        if (!reports?.[0]) throw new Error("Selected Candidate Intelligence Report is not approved for this candidate.");
-      }
-      const wantBranded = requestedReportId || ["1", "true", "yes"].includes(String(requestUrl.searchParams.get("branded") || "").trim().toLowerCase());
+      const wantBranded = ["1", "true", "yes"].includes(String(requestUrl.searchParams.get("branded") || "").trim().toLowerCase());
       const sharedSettings = wantBranded ? await getCompanySharedExportPresets(actor.companyId).catch(() => ({})) : {};
       const resumeFormatting = sharedSettings?.resumeFormatting && typeof sharedSettings.resumeFormatting === "object"
         ? sharedSettings.resumeFormatting
@@ -23906,7 +23549,6 @@ const server = http.createServer(async (req, res) => {
         headerLine: buildResumeHeaderLineFromCandidate(matchedCandidate || {}, resumeFormatting),
         companyName: String(actor?.companyName || actor?.company_name || "Your Company").trim() || "Your Company",
         branded: wantBranded,
-        candidateIntelligenceReportId: requestedReportId,
         fileProvider,
         fileKey,
         fileUrl,
