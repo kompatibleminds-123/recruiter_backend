@@ -6106,6 +6106,11 @@ function isKompatibleMindsMarketingEmail(value = "") {
 }
 
 const BREVO_UNSUBSCRIBE_PLACEHOLDER_TOKEN = "__RECRUITDESK_BREVO_UNSUBSCRIBE__";
+const BREVO_CONTACT_PLACEHOLDER_TOKENS = {
+  name: "__RECRUITDESK_BREVO_NAME__",
+  firstName: "__RECRUITDESK_BREVO_FIRST_NAME__",
+  company: "__RECRUITDESK_BREVO_COMPANY__"
+};
 
 function protectBrevoUnsubscribePlaceholder(value = "") {
   return String(value || "").replace(/{{\s*unsubscribe\s*}}/gi, BREVO_UNSUBSCRIBE_PLACEHOLDER_TOKEN);
@@ -6113,6 +6118,25 @@ function protectBrevoUnsubscribePlaceholder(value = "") {
 
 function restoreBrevoUnsubscribePlaceholder(value = "", replacement = "{{ unsubscribe }}") {
   return String(value || "").split(BREVO_UNSUBSCRIBE_PLACEHOLDER_TOKEN).join(replacement);
+}
+
+function resolveMarketingSenderName(senderActor = {}, fallback = "Kompatible Minds") {
+  const explicitName = String(
+    senderActor?.full_name
+    || senderActor?.fullName
+    || senderActor?.display_name
+    || senderActor?.displayName
+    || senderActor?.name
+    || ""
+  ).trim();
+  if (explicitName.split(/\s+/).filter(Boolean).length > 1) return explicitName;
+  const emailName = normalizeMarketingEmail(senderActor?.email || "").split("@")[0] || "";
+  const readableEmailName = emailName
+    .split(/[._-]+/)
+    .map((part) => part ? `${part.charAt(0).toUpperCase()}${part.slice(1)}` : "")
+    .filter(Boolean)
+    .join(" ");
+  return readableEmailName || explicitName || String(fallback || "Kompatible Minds").trim() || "Kompatible Minds";
 }
 
 function getBrevoCandidateCampaignConfig() {
@@ -6156,18 +6180,31 @@ async function createBrevoCampaignAudienceList(config, campaign = {}) {
 }
 
 async function ensureBrevoRecruitDeskContactAttributes(config) {
-  try {
-    await callBrevoCandidateCampaignApi(config, "/contacts/attributes/normal/RD_COMPANY", { type: "text" });
-  } catch (error) {
-    const message = String(error?.message || error || "").toLowerCase();
-    if (!message.includes("already") && !message.includes("exists") && !message.includes("duplicate") && !message.includes("must be unique")) throw error;
+  for (const attributeName of ["RD_NAME", "RD_FIRST_NAME", "RD_COMPANY"]) {
+    try {
+      await callBrevoCandidateCampaignApi(config, `/contacts/attributes/normal/${attributeName}`, { type: "text" });
+    } catch (error) {
+      const message = String(error?.message || error || "").toLowerCase();
+      if (!message.includes("already") && !message.includes("exists") && !message.includes("duplicate") && !message.includes("must be unique")) throw error;
+    }
   }
 }
 
 function convertRecruitDeskPlaceholdersForBrevo(template = "") {
   return String(template || "")
-    .replace(/{{\s*(?:company|company_name)\s*}}/gi, "{{ contact.RD_COMPANY }}")
-    .replace(/{Company}/g, "{{ contact.RD_COMPANY }}");
+    .replace(/{{\s*(?:candidate_?name|name)\s*}}/gi, BREVO_CONTACT_PLACEHOLDER_TOKENS.name)
+    .replace(/{{\s*first_?name\s*}}/gi, BREVO_CONTACT_PLACEHOLDER_TOKENS.firstName)
+    .replace(/{{\s*(?:company|company_name)\s*}}/gi, BREVO_CONTACT_PLACEHOLDER_TOKENS.company)
+    .replace(/{Candidate}/g, BREVO_CONTACT_PLACEHOLDER_TOKENS.name)
+    .replace(/{CandidateFirstName}/g, BREVO_CONTACT_PLACEHOLDER_TOKENS.firstName)
+    .replace(/{Company}/g, BREVO_CONTACT_PLACEHOLDER_TOKENS.company);
+}
+
+function restoreBrevoContactPlaceholders(value = "") {
+  return String(value || "")
+    .split(BREVO_CONTACT_PLACEHOLDER_TOKENS.name).join("{{ contact.RD_NAME }}")
+    .split(BREVO_CONTACT_PLACEHOLDER_TOKENS.firstName).join("{{ contact.RD_FIRST_NAME }}")
+    .split(BREVO_CONTACT_PLACEHOLDER_TOKENS.company).join("{{ contact.RD_COMPANY }}");
 }
 
 async function createAndSendBrevoMarketingCampaign(config, senderActor = {}, campaign = {}, template = {}, prospects = []) {
@@ -6181,34 +6218,37 @@ async function createAndSendBrevoMarketingCampaign(config, senderActor = {}, cam
     await Promise.all(batch.map((prospect) => callBrevoCandidateCampaignApi(config, "/contacts", {
       email: normalizeMarketingEmail(prospect.email),
       listIds: Array.from(new Set([config.listId, audienceListId].filter(Boolean))),
-      attributes: { RD_COMPANY: String(prospect?.company_name || prospect?.companyName || "").trim() },
+      attributes: {
+        RD_NAME: String(prospect?.name || "").trim(),
+        RD_FIRST_NAME: extractSafeFirstName(String(prospect?.name || "").trim()),
+        RD_COMPANY: String(prospect?.company_name || prospect?.companyName || "").trim()
+      },
       updateEnabled: true
     })));
   }
-  const senderName = String(senderActor?.name || config.senderName).trim() || config.senderName;
+  const senderName = resolveMarketingSenderName(senderActor, config.senderName);
   const requestedSenderEmail = normalizeMarketingEmail(senderActor?.email || "");
   const senderEmail = isKompatibleMindsMarketingEmail(requestedSenderEmail) ? requestedSenderEmail : config.senderEmail;
   if (!isKompatibleMindsMarketingEmail(senderEmail)) throw new Error("A verified @kompatibleminds.com sender is required for marketing campaigns.");
   const replyToEmail = senderEmail;
-  const campaignBodyTemplate = protectBrevoUnsubscribePlaceholder(sanitizeBrevoEmailHtml(convertRecruitDeskPlaceholdersForBrevo(String(template?.body_text || template?.bodyText || ""))).cleanBody)
-    .replace(/{{\s*(?:candidate_?name|name|first_?name)\s*}}/gi, "there");
+  const campaignBodyTemplate = protectBrevoUnsubscribePlaceholder(sanitizeBrevoEmailHtml(convertRecruitDeskPlaceholdersForBrevo(String(template?.body_text || template?.bodyText || ""))).cleanBody);
   const baseBody = renderMarketingTemplate(campaignBodyTemplate, {}, {
     senderName,
     senderEmail: replyToEmail,
     senderPhone: String(senderActor?.phone || senderActor?.mobile || "").trim(),
     senderCompany: "Kompatible Minds"
   }).replace(/{{[^}]+}}/g, "");
-  const campaignHtmlBody = restoreBrevoUnsubscribePlaceholder(baseBody);
+  const campaignHtmlBody = restoreBrevoUnsubscribePlaceholder(restoreBrevoContactPlaceholders(baseBody));
   const hasHtmlBody = /<[^>]+>/.test(campaignHtmlBody);
   const htmlContent = hasHtmlBody
     ? campaignHtmlBody
     : `<pre style="font-family:Arial,sans-serif;white-space:pre-wrap;line-height:1.55;">${escapeHtml(campaignHtmlBody)}</pre>`;
-  const baseSubject = renderMarketingTemplate(convertRecruitDeskPlaceholdersForBrevo(String(template?.subject || "")), {}, {
+  const baseSubject = restoreBrevoContactPlaceholders(renderMarketingTemplate(convertRecruitDeskPlaceholdersForBrevo(String(template?.subject || "")), {}, {
     senderName,
     senderEmail: replyToEmail,
     senderPhone: String(senderActor?.phone || senderActor?.mobile || "").trim(),
     senderCompany: "Kompatible Minds"
-  }).replace(/{{[^}]+}}/g, "").trim();
+  }).replace(/{{[^}]+}}/g, "").trim());
   if (!baseSubject || !campaignHtmlBody.trim()) throw new Error("Campaign subject and body are required.");
   const created = await callBrevoCandidateCampaignApi(config, "/emailCampaigns", {
     name: `RecruitDesk · ${String(campaign?.name || "Campaign").trim()}`.slice(0, 120),
@@ -6231,7 +6271,11 @@ async function syncBrevoCandidateContact(config, prospect = {}) {
   await callBrevoCandidateCampaignApi(config, "/contacts", {
     email,
     listIds: [config.listId],
-    attributes: { RD_COMPANY: String(prospect?.company_name || prospect?.companyName || "").trim() },
+    attributes: {
+      RD_NAME: String(prospect?.name || "").trim(),
+      RD_FIRST_NAME: extractSafeFirstName(String(prospect?.name || "").trim()),
+      RD_COMPANY: String(prospect?.company_name || prospect?.companyName || "").trim()
+    },
     updateEnabled: true
   });
 }
@@ -6248,11 +6292,12 @@ async function sendBrevoCandidateCampaignEmail(config, senderActor = {}, { to, s
   const senderEmail = isKompatibleMindsMarketingEmail(requestedSenderEmail) ? requestedSenderEmail : config.senderEmail;
   if (!isKompatibleMindsMarketingEmail(senderEmail)) throw new Error("A verified @kompatibleminds.com sender is required for marketing campaigns.");
   const replyToEmail = senderEmail;
+  const senderName = resolveMarketingSenderName(senderActor, config.senderName);
   return callBrevoCandidateCampaignApi(config, "/smtp/email", {
-    sender: { email: senderEmail, name: String(senderActor?.name || config.senderName).trim() || config.senderName },
+    sender: { email: senderEmail, name: senderName },
     replyTo: {
       email: replyToEmail,
-      name: String(senderActor?.name || config.senderName).trim() || config.senderName
+      name: senderName
     },
     to: [{ email: recipientEmail }],
     subject: String(subject || "").trim(),
@@ -6964,7 +7009,7 @@ async function processMarketingWorkerTickForActor(actor, options = {}) {
       ...actor,
       id: String(senderUser.id || "").trim(),
       email: String(senderUser.email || "").trim(),
-      name: String(senderUser.name || "").trim() || String(actor?.name || "").trim(),
+      name: resolveMarketingSenderName(senderUser || actor),
       role: String(senderUser.role || actor?.role || "").trim(),
       companyId: String(actor?.companyId || "").trim()
     };
@@ -18381,7 +18426,7 @@ const server = http.createServer(async (req, res) => {
       const senderActor = {
         ...actor,
         id: String(senderUser?.id || actor.id || "").trim(),
-        name: String(senderUser?.name || actor.name || "Kompatible Minds").trim(),
+        name: resolveMarketingSenderName(senderUser || actor, "Kompatible Minds"),
         email: normalizeMarketingEmail(senderUser?.email || actor.email || ""),
         companyId: String(actor.companyId || "").trim()
       };
@@ -19089,7 +19134,7 @@ const server = http.createServer(async (req, res) => {
       const inClause = prospectIds.map((id) => `"${id.replace(/"/g, "")}"`).join(",");
       const prospectRows = await supabaseTableFetch(
         "marketing_prospects",
-        `?select=id,name,email,status&company_id=eq.${companyId}&id=in.(${inClause})&limit=1000`
+        `?select=id,name,email,company_name,status&company_id=eq.${companyId}&id=in.(${inClause})&limit=1000`
       );
       const prospects = (Array.isArray(prospectRows) ? prospectRows : []).filter((item) => String(item?.status || "").trim().toLowerCase() === "active" && normalizeMarketingEmail(item?.email));
       if (!prospects.length) throw new Error("No active recipients with valid email addresses were found.");
@@ -19170,13 +19215,13 @@ const server = http.createServer(async (req, res) => {
       }
 
       const renderedSubject = renderMarketingTemplate(subject, prospect, {
-        senderName: String(actor?.name || "").trim(),
+        senderName: resolveMarketingSenderName(actor),
         senderEmail: String(actor?.email || "").trim(),
         senderPhone: String(actor?.phone || actor?.mobile || "").trim(),
         senderCompany: String(actor?.company_name || actor?.companyName || "").trim()
       });
       const renderedBody = restoreBrevoUnsubscribePlaceholder(renderMarketingTemplate(bodyText, prospect, {
-        senderName: String(actor?.name || "").trim(),
+        senderName: resolveMarketingSenderName(actor),
         senderEmail: String(actor?.email || "").trim(),
         senderPhone: String(actor?.phone || actor?.mobile || "").trim(),
         senderCompany: String(actor?.company_name || actor?.companyName || "").trim()
