@@ -15769,26 +15769,17 @@ function PortalApp({ token, onLogout }) {
     return null;
   }
   const capturedSources = useMemo(() => Array.from(new Set((state.candidates || []).map((item) => String(item.source || "").trim()).filter(Boolean))), [state.candidates]);
-  const activeJobTitlesForFilters = useMemo(() => {
-    const byId = new Map();
-    [...(Array.isArray(state.jobs) ? state.jobs : []), ...(Array.isArray(jobsCatalog) ? jobsCatalog : [])]
-      .forEach((job) => {
-        const id = String(job?.id || job?.jobId || "").trim();
-        const key = id || `${String(job?.title || "").trim().toLowerCase()}|${String(job?.clientName || job?.client_name || "").trim().toLowerCase()}`;
-        if (key) byId.set(key, job);
-      });
-    return Array.from(byId.values())
-      .filter((job) => {
-        const archivedValue = job?.isArchived ?? job?.is_archived ?? job?.payload?.isArchived ?? job?.payload?.is_archived ?? false;
-        return ![true, "true", "1", 1, "yes"].includes(typeof archivedValue === "string" ? archivedValue.trim().toLowerCase() : archivedValue);
-      })
+  const activeJobTitlesForFilters = useMemo(
+    () => (state.jobs || [])
+      .filter((job) => !Boolean(job?.isArchived))
       .map((job) => ({
         id: String(job?.id || "").trim(),
         title: String(job?.title || "").trim(),
         clientName: String(job?.clientName || job?.client_name || "").trim()
       }))
-      .filter((job) => job.title);
-  }, [state.jobs, jobsCatalog]);
+      .filter((job) => job.title),
+    [state.jobs]
+  );
   const activeJobTitleById = useMemo(
     () => new Map(activeJobTitlesForFilters.filter((job) => job.id).map((job) => [job.id, job.title])),
     [activeJobTitlesForFilters]
@@ -24758,9 +24749,8 @@ function PortalApp({ token, onLogout }) {
     if (!isSettingsAdmin || !selectedClientMaster?.id) return;
     const nextFormat = String(brandedCvFormat || "").trim() === "intelligence_report" ? "intelligence_report" : "standard";
     const clientId = String(selectedClientMaster.id || "").trim();
-    const updatedAt = new Date().toISOString();
     setClientRecords((current) => (Array.isArray(current) ? current.map((item) => (
-      String(item?.id || "").trim() === clientId ? { ...item, brandedCvFormat: nextFormat, updatedAt } : item
+      String(item?.id || "").trim() === clientId ? { ...item, brandedCvFormat: nextFormat } : item
     )) : current));
     try {
       setClientMasterActionBusy("cv_format");
