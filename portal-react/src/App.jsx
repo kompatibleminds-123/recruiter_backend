@@ -24310,34 +24310,6 @@ function PortalApp({ token, onLogout }) {
     }
   }
 
-  function assessmentUsesIntelligenceReport(assessment = {}) {
-    const jobId = resolveRowJobId(assessment);
-    const job = (state.jobs || []).find((item) => String(item?.id || "").trim() === jobId)
-      || (state.jobs || []).find((item) => String(item?.title || "").trim().toLowerCase() === String(assessment?.jdTitle || assessment?.jd_title || "").trim().toLowerCase())
-      || null;
-    const jobFormat = String(job?.brandedCvFormat || job?.branded_cv_format || "use_client_default").trim();
-    if (jobFormat === "intelligence_report") return true;
-    if (jobFormat === "standard") return false;
-    const clientName = String(job?.clientName || job?.client_name || assessment?.clientName || assessment?.client_name || "").trim();
-    const client = (clientRecords || []).find((item) => (
-      normalizeClientIdentityKey(item?.name || "") === normalizeClientIdentityKey(clientName)
-    )) || null;
-    return String(client?.brandedCvFormat || client?.branded_cv_format || "standard").trim() === "intelligence_report";
-  }
-
-  async function handleAssessmentBrandedCvClick(assessment = {}) {
-    if (isAssessmentShareBrandedCvEnabled(assessment)) {
-      await setAssessmentShareBrandedCv(assessment, false);
-      return;
-    }
-    if (assessmentUsesIntelligenceReport(assessment)) {
-      await prepareCandidateIntelligenceReport(assessment);
-      return;
-    }
-    await setAssessmentShareBrandedCv(assessment, true);
-    setStatus("clientShare", "Branded CV selected for this assessment.", "ok");
-  }
-
   function isAssessmentShareBrandedCvEnabled(assessment = {}) {
     return Boolean(
       assessment?.shareBrandedCv
@@ -30591,7 +30563,13 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                                       type="button"
                                       className={`checkbox-pill checkbox-pill--soft${isAssessmentShareBrandedCvEnabled(item) ? " active" : ""}`}
                                       aria-pressed={isAssessmentShareBrandedCvEnabled(item)}
-                                      onClick={() => { void handleAssessmentBrandedCvClick(item); }}
+                                      onClick={() => {
+                                        if (isAssessmentShareBrandedCvEnabled(item)) {
+                                          void setAssessmentShareBrandedCv(item, false);
+                                          return;
+                                        }
+                                        void prepareCandidateIntelligenceReport(item);
+                                      }}
                                     >
                                       <span className="checkbox-pill__box" aria-hidden="true">
                                         {isAssessmentShareBrandedCvEnabled(item) ? "\u2713" : ""}
