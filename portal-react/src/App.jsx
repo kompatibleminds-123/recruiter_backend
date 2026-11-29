@@ -24295,8 +24295,8 @@ function PortalApp({ token, onLogout }) {
     const linkedCandidate = resolveAssessmentLinkedCandidate(assessment);
     const candidateId = String(linkedCandidate?.id || assessment?.candidateId || assessment?.candidate_id || "").trim();
     const jobId = resolveRowJobId(assessment);
-    if (!candidateId || !jobId) {
-      setStatus("clientShare", "This profile needs both a linked candidate and JD before an Intelligence Report can be prepared.", "error");
+    if (!candidateId) {
+      setStatus("assessments", "This assessment needs a linked candidate before a branded CV can be shared.", "error");
       return;
     }
     setCandidateIntelligenceModal({ open: true, busy: true, report: null, assessment, candidateName: String(assessment?.candidateName || linkedCandidate?.name || "Candidate").trim(), error: "" });
@@ -24304,6 +24304,8 @@ function PortalApp({ token, onLogout }) {
       const result = await api("/company/candidate-intelligence/prepare", token, "POST", {
         candidateId,
         jobId,
+        jobTitle: String(assessment?.jdTitle || assessment?.jd_title || "").trim(),
+        clientName: String(assessment?.clientName || assessment?.client_name || "").trim(),
         assessmentId: String(assessment?.id || "").trim()
       });
       if (result?.action === "standard_cv") {
@@ -24319,32 +24321,32 @@ function PortalApp({ token, onLogout }) {
     }
   }
 
-  function assessmentUsesIntelligenceReport(assessment = {}) {
-    const jobId = resolveRowJobId(assessment);
-    const job = (state.jobs || []).find((item) => String(item?.id || "").trim() === jobId)
-      || (state.jobs || []).find((item) => String(item?.title || "").trim().toLowerCase() === String(assessment?.jdTitle || assessment?.jd_title || "").trim().toLowerCase())
-      || null;
-    const jobFormat = String(job?.brandedCvFormat || job?.branded_cv_format || "use_client_default").trim();
-    if (jobFormat === "intelligence_report") return true;
-    if (jobFormat === "standard") return false;
-    const clientName = String(job?.clientName || job?.client_name || assessment?.clientName || assessment?.client_name || "").trim();
-    const client = (clientRecords || []).find((item) => (
-      normalizeClientIdentityKey(item?.name || "") === normalizeClientIdentityKey(clientName)
-    )) || null;
-    return String(client?.brandedCvFormat || client?.branded_cv_format || "standard").trim() === "intelligence_report";
-  }
-
   async function handleAssessmentBrandedCvClick(assessment = {}) {
     if (isAssessmentShareBrandedCvEnabled(assessment)) {
       await setAssessmentShareBrandedCv(assessment, false);
       return;
     }
-    if (assessmentUsesIntelligenceReport(assessment)) {
-      await prepareCandidateIntelligenceReport(assessment);
+    const linkedCandidate = resolveAssessmentLinkedCandidate(assessment);
+    const candidateId = String(linkedCandidate?.id || assessment?.candidateId || assessment?.candidate_id || "").trim();
+    if (!candidateId) {
+      setStatus("assessments", "This assessment needs a linked candidate before a branded CV can be shared.", "error");
       return;
     }
+    try {
+      const format = await api("/company/candidate-intelligence/resolve-format", token, "POST", {
+        candidateId,
+        jobId: resolveRowJobId(assessment),
+        jobTitle: String(assessment?.jdTitle || assessment?.jd_title || "").trim(),
+        clientName: String(assessment?.clientName || assessment?.client_name || "").trim(),
+        assessmentId: String(assessment?.id || "").trim()
+      });
+      if (String(format?.format || "").trim() === "intelligence_report") {
+        await prepareCandidateIntelligenceReport(assessment);
+        return;
+      }
+    } catch {}
     await setAssessmentShareBrandedCv(assessment, true);
-    setStatus("clientShare", "Branded CV selected for this assessment.", "ok");
+    setStatus("assessments", "Branded CV selected for this assessment.", "ok");
   }
 
   function isAssessmentShareBrandedCvEnabled(assessment = {}) {
