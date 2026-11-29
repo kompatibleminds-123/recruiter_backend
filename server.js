@@ -9,6 +9,13 @@ const { extractHistoricalInvoice, getHistoricalInvoiceText, normalizeAiInvoiceFi
 const { buildJobBooleanFingerprint, generateJobBooleanOptions, getCachedJobBooleanState } = require("./src/job-boolean");
 const { parseCandidatePayload } = require("./src/parser");
 const { callOpenAiJsonSchema, callOpenAiQuestions, normalizeCandidateFileWithAi, normalizeCandidateWithAi, extractLinkedInAssistFromScreenshotWithAi } = require("./src/ai");
+const {
+  CV_FORMATS,
+  resolveEffectiveCvFormat,
+  buildCandidateIntelligenceSource,
+  candidateIntelligenceSchema,
+  buildCandidateIntelligencePrompt
+} = require("./src/candidate-intelligence");
 const { parseCandidateHybrid } = require("./src/hybrid-candidate-service");
 const { storeUploadedFile, loadStoredFile, deleteStoredFile } = require("./src/storage");
 const {
@@ -7219,6 +7226,63 @@ async function supabaseTableFetchAll(tableName, query = "", options = {}) {
     if (batch.length < pageSize) break;
   }
   return rows;
+}
+
+function candidateIntelligenceClientKey(value = "") {
+  return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+async function getCandidateIntelligenceSettings(companyId) {
+  const rows = await supabaseTableFetch(
+    "candidate_intelligence_report_settings",
+    `?select=*&company_id=eq.${encodeURIComponent(String(companyId || "").trim())}&limit=1`
+  ).catch(() => []);
+  return rows?.[0] || {
+    enabled: false,
+    monthly_generation_limit: 100,
+    monthly_budget_inr: 0
+  };
+}
+
+async function resolveCandidateIntelligenceContext({ actor, candidateId, jobId, assessmentId = "" }) {
+  const [candidate, jobs, clients] = await Promise.all([
+    getVisibleCandidateForActor(actor, candidateId),
+    listCompanyJobs(actor.companyId, actor.id, { includeArchived: true, viewerRole: actor.role, includeJobShortcuts: false }),
+    getCompanyClients(actor.companyId)
+  ]);
+  const job = (jobs || []).find((item) => String(item?.id || "").trim() === String(jobId || "").trim());
+  if (!job) throw new Error("JD not found in this company.");
+  const linkedAssessmentId = String(assessmentId || candidate?.assessment_id || candidate?.assessmentId || "").trim();
+  const assessment = linkedAssessmentId
+    ? await getAssessmentById({ companyId: actor.companyId, assessmentId: linkedAssessmentId }).catch(() => null)
+    : null;
+  const clientName = String(job?.clientName || job?.client_name || assessment?.clientName || candidate?.client_name || "").trim();
+  const client = (clients || []).find((item) => candidateIntelligenceClientKey(item?.name) === candidateIntelligenceClientKey(clientName)) || null;
+  return { candidate, job, assessment, client, clientName };
+}
+
+async function findCurrentCandidateIntelligenceReport({ companyId, candidateId, jobId, clientName }) {
+  const rows = await supabaseTableFetch(
+    "candidate_intelligence_reports",
+    `?select=*&company_id=eq.${encodeURIComponent(String(companyId || "").trim())}&candidate_id=eq.${encodeURIComponent(String(candidateId || "").trim())}&job_id=eq.${encodeURIComponent(String(jobId || "").trim())}&client_name=eq.${encodeURIComponent(String(clientName || "").trim())}&status=in.(generating,draft,approved)&order=updated_at.desc&limit=1`
+  ).catch(() => []);
+  return rows?.[0] || null;
+}
+
+async function candidateIntelligenceMonthUsage(companyId) {
+  const monthStart = new Date();
+  monthStart.setUTCDate(1);
+  monthStart.setUTCHours(0, 0, 0, 0);
+  const rows = await supabaseTableFetch(
+    "candidate_intelligence_reports",
+    `?select=id,input_tokens,output_tokens,estimated_cost_inr&company_id=eq.${encodeURIComponent(String(companyId || "").trim())}&generated_at=gte.${encodeURIComponent(monthStart.toISOString())}&status=in.(draft,approved)&limit=5000`
+  ).catch(() => []);
+  return (rows || []).reduce((total, row) => ({
+    reports: total.reports + 1,
+    inputTokens: total.inputTokens + Number(row?.input_tokens || 0),
+    outputTokens: total.outputTokens + Number(row?.output_tokens || 0),
+    estimatedCostInr: total.estimatedCostInr + Number(row?.estimated_cost_inr || 0)
+  }), { reports: 0, inputTokens: 0, outputTokens: 0, estimatedCostInr: 0 });
 }
 
 function normalizeApplicantPhoneForMatch(value) {
@@ -17720,6 +17784,46 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "GET" && requestUrl.pathname === "/company/candidate-intelligence/settings") {
+    try {
+      const actor = await requireSessionUser(getBearerToken(req));
+      if (String(actor.role || "").toLowerCase() !== "admin") throw new Error("Only an admin can view Intelligence Report settings.");
+      const settings = await getCandidateIntelligenceSettings(actor.companyId);
+      const usage = await candidateIntelligenceMonthUsage(actor.companyId);
+      sendJson(res, 200, { ok: true, result: { settings, usage } });
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: String(error.message || error) });
+    }
+    return;
+  }
+
+  if (req.method === "PATCH" && requestUrl.pathname === "/company/candidate-intelligence/settings") {
+    try {
+      const actor = await requireSessionUser(getBearerToken(req));
+      if (String(actor.role || "").toLowerCase() !== "admin") throw new Error("Only an admin can update Intelligence Report settings.");
+      const body = await readJsonBody(req);
+      const existing = await getCandidateIntelligenceSettings(actor.companyId);
+      const monthlyLimit = Math.max(1, Math.min(5000, Number(body.monthlyGenerationLimit ?? body.monthly_generation_limit ?? existing.monthly_generation_limit ?? 100) || 100));
+      const monthlyBudget = Math.max(0, Number(body.monthlyBudgetInr ?? body.monthly_budget_inr ?? existing.monthly_budget_inr ?? 0) || 0);
+      const rows = await supabaseTableFetch("candidate_intelligence_report_settings", "?on_conflict=company_id&select=*", {
+        method: "POST",
+        body: {
+          company_id: actor.companyId,
+          enabled: body.enabled === undefined ? Boolean(existing.enabled) : Boolean(body.enabled),
+          monthly_generation_limit: monthlyLimit,
+          monthly_budget_inr: monthlyBudget,
+          updated_at: new Date().toISOString(),
+          updated_by: actor.id
+        },
+        prefer: "resolution=merge-duplicates,return=representation"
+      });
+      sendJson(res, 200, { ok: true, result: rows?.[0] || null });
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: String(error.message || error) });
+    }
+    return;
+  }
+
   if (req.method === "POST" && req.url === "/company/clients") {
     try {
       const actor = await requireSessionUser(getBearerToken(req));
@@ -17732,6 +17836,7 @@ const server = http.createServer(async (req, res) => {
         aboutCompany: String(body.aboutCompany || body.about_company || "").trim(),
         publicCompanyLine: String(body.publicCompanyLine || body.public_company_line || "").trim(),
         publicPostingTitle: String(body.publicPostingTitle || body.public_posting_title || "").trim(),
+        brandedCvFormat: String(body.brandedCvFormat || body.branded_cv_format || "standard").trim(),
         presetLabel: String(body.presetLabel || body.preset_label || "").trim(),
         presetColumns: String(body.presetColumns || body.preset_columns || "").trim(),
         billingLegalName: String(body.billingLegalName || body.billing_legal_name || "").trim(),
@@ -17762,6 +17867,7 @@ const server = http.createServer(async (req, res) => {
         aboutCompany: body.aboutCompany,
         publicCompanyLine: body.publicCompanyLine,
         publicPostingTitle: body.publicPostingTitle,
+        brandedCvFormat: body.brandedCvFormat ?? body.branded_cv_format,
         presetLabel: body.presetLabel,
         presetColumns: body.presetColumns,
         billingLegalName: body.billingLegalName,
@@ -23191,6 +23297,119 @@ const server = http.createServer(async (req, res) => {
         ? items
         : items.filter((item) => String(item?.recruiterId || "").trim() === actorId);
       sendJson(res, 200, { ok: true, result: { jobId, items: filteredItems } });
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: String(error.message || error) });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && requestUrl.pathname === "/company/candidate-intelligence/prepare") {
+    try {
+      const actor = await requireSessionUser(getBearerToken(req));
+      const body = await readJsonBody(req);
+      const candidateId = String(body?.candidateId || body?.candidate_id || "").trim();
+      const jobId = String(body?.jobId || body?.job_id || "").trim();
+      const assessmentId = String(body?.assessmentId || body?.assessment_id || "").trim();
+      if (!candidateId || !jobId) throw new Error("candidateId and jobId are required.");
+
+      const context = await resolveCandidateIntelligenceContext({ actor, candidateId, jobId, assessmentId });
+      const effectiveFormat = resolveEffectiveCvFormat({ client: context.client || {}, job: context.job || {} });
+      if (effectiveFormat !== CV_FORMATS.INTELLIGENCE_REPORT) {
+        sendJson(res, 200, { ok: true, result: { format: CV_FORMATS.STANDARD, action: "standard_cv" } });
+        return;
+      }
+
+      const settings = await getCandidateIntelligenceSettings(actor.companyId);
+      if (!settings.enabled) {
+        sendJson(res, 200, { ok: true, result: { format: CV_FORMATS.STANDARD, action: "standard_cv", reason: "Intelligence Reports are currently disabled by an administrator." } });
+        return;
+      }
+
+      const existing = await findCurrentCandidateIntelligenceReport({
+        companyId: actor.companyId,
+        candidateId,
+        jobId,
+        clientName: context.clientName
+      });
+      if (existing) {
+        sendJson(res, 200, { ok: true, result: { format: CV_FORMATS.INTELLIGENCE_REPORT, action: existing.status === "generating" ? "generating" : "review", report: existing, reused: true } });
+        return;
+      }
+
+      const usage = await candidateIntelligenceMonthUsage(actor.companyId);
+      const limit = Math.max(1, Number(settings.monthly_generation_limit || 100));
+      if (usage.reports >= limit) {
+        sendJson(res, 200, { ok: true, result: { format: CV_FORMATS.STANDARD, action: "standard_cv", reason: "Monthly Intelligence Report limit has been reached." } });
+        return;
+      }
+      const budget = Number(settings.monthly_budget_inr || 0);
+      if (budget > 0 && usage.estimatedCostInr >= budget) {
+        sendJson(res, 200, { ok: true, result: { format: CV_FORMATS.STANDARD, action: "standard_cv", reason: "Monthly Intelligence Report budget has been reached." } });
+        return;
+      }
+
+      const source = buildCandidateIntelligenceSource(context);
+      const reportId = crypto.randomUUID();
+      const now = new Date().toISOString();
+      try {
+        await supabaseTableFetch("candidate_intelligence_reports", "?select=id", {
+          method: "POST",
+          body: {
+            id: reportId,
+            company_id: actor.companyId,
+            candidate_id: candidateId,
+            client_id: context.client?.id || null,
+            client_name: context.clientName,
+            job_id: jobId,
+            assessment_id: context.assessment?.id || assessmentId || null,
+            status: "generating",
+            source_fingerprint: source.fingerprint,
+            generated_by: actor.id,
+            last_modified_by: actor.id,
+            last_modified_at: now,
+            created_at: now,
+            updated_at: now
+          },
+          prefer: "return=minimal"
+        });
+      } catch (error) {
+        const concurrent = await findCurrentCandidateIntelligenceReport({ companyId: actor.companyId, candidateId, jobId, clientName: context.clientName });
+        if (concurrent) {
+          sendJson(res, 200, { ok: true, result: { format: CV_FORMATS.INTELLIGENCE_REPORT, action: concurrent.status === "generating" ? "generating" : "review", report: concurrent, reused: true } });
+          return;
+        }
+        throw error;
+      }
+
+      try {
+        const generated = await callOpenAiJsonSchema({
+          apiKey: String(process.env.OPENAI_API_KEY || "").trim(),
+          model: String(process.env.CANDIDATE_INTELLIGENCE_MODEL || "gpt-4.1-mini").trim(),
+          prompt: buildCandidateIntelligencePrompt(source),
+          schemaName: "candidate_intelligence_report",
+          schema: candidateIntelligenceSchema()
+        });
+        const rows = await supabaseTableFetch("candidate_intelligence_reports", `?id=eq.${encodeURIComponent(reportId)}&company_id=eq.${encodeURIComponent(actor.companyId)}&select=*`, {
+          method: "PATCH",
+          body: {
+            status: "draft",
+            generated_content: generated,
+            generated_at: new Date().toISOString(),
+            ai_model: String(process.env.CANDIDATE_INTELLIGENCE_MODEL || "gpt-4.1-mini").trim(),
+            updated_at: new Date().toISOString(),
+            last_modified_at: new Date().toISOString()
+          },
+          prefer: "return=representation"
+        });
+        sendJson(res, 200, { ok: true, result: { format: CV_FORMATS.INTELLIGENCE_REPORT, action: "review", report: rows?.[0] || null, reused: false } });
+      } catch (error) {
+        await supabaseTableFetch("candidate_intelligence_reports", `?id=eq.${encodeURIComponent(reportId)}&company_id=eq.${encodeURIComponent(actor.companyId)}`, {
+          method: "PATCH",
+          body: { status: "failed", error_message: String(error?.message || error || "Generation failed."), updated_at: new Date().toISOString() },
+          prefer: "return=minimal"
+        }).catch(() => null);
+        throw error;
+      }
     } catch (error) {
       sendJson(res, 400, { ok: false, error: String(error.message || error) });
     }

@@ -11070,6 +11070,7 @@ function PortalApp({ token, onLogout }) {
         aboutCompany: String(item?.aboutCompany || item?.about_company || "").trim(),
         publicCompanyLine: String(item?.publicCompanyLine || item?.public_company_line || "").trim(),
         publicPostingTitle: String(item?.publicPostingTitle || item?.public_posting_title || item?.publicTitle || item?.public_title || "").trim(),
+        brandedCvFormat: String(item?.brandedCvFormat || item?.branded_cv_format || "standard").trim() === "intelligence_report" ? "intelligence_report" : "standard",
         presetLabel: String(item?.presetLabel || item?.preset_label || "").trim(),
         presetColumns: String(item?.presetColumns || item?.preset_columns || "").trim(),
         presetUpdatedAt: String(item?.presetUpdatedAt || item?.preset_updated_at || "").trim(),
@@ -11111,6 +11112,7 @@ function PortalApp({ token, onLogout }) {
           aboutCompany: item.aboutCompany || existing.aboutCompany || "",
           publicCompanyLine: item.publicCompanyLine || existing.publicCompanyLine || "",
           publicPostingTitle: item.publicPostingTitle || existing.publicPostingTitle || "",
+          brandedCvFormat: item.brandedCvFormat || existing.brandedCvFormat || "standard",
           presetLabel: item.presetLabel || existing.presetLabel || "",
           presetColumns: item.presetColumns || existing.presetColumns || "",
           presetUpdatedAt: item.presetUpdatedAt || existing.presetUpdatedAt || "",
@@ -20623,6 +20625,7 @@ function PortalApp({ token, onLogout }) {
       recruiterNotes: "",
       standardQuestions: "",
       jdShortcuts: "",
+      brandedCvFormat: "use_client_default",
       isArchived: false,
       archivedAt: null,
       archivedBy: "",
@@ -20670,6 +20673,7 @@ function PortalApp({ token, onLogout }) {
       recruiterNotes: String(job.recruiterNotes || ""),
       standardQuestions: String(job.standardQuestions || ""),
       jdShortcuts: String(job.jdShortcuts || ""),
+      brandedCvFormat: String(job.brandedCvFormat || job.branded_cv_format || "use_client_default"),
       isArchived: Boolean(job.isArchived),
       archivedAt: job.archivedAt || null,
       archivedBy: String(job.archivedBy || ""),
@@ -24628,6 +24632,25 @@ function PortalApp({ token, onLogout }) {
       });
       setClientRecords((current) => mergeClientRecordsByIdentity(current, [result]));
       setStatus("loginClientRename", "Client billing details saved.", "ok");
+    } catch (error) {
+      setStatus("loginClientRename", String(error?.message || error), "error");
+    } finally {
+      setClientMasterActionBusy("");
+    }
+  }
+
+  async function saveClientMasterBrandedCvFormat(brandedCvFormat) {
+    if (!isSettingsAdmin || !selectedClientMaster?.id) return;
+    try {
+      setClientMasterActionBusy("cv_format");
+      const result = await api("/company/clients", token, "PATCH", {
+        clientId: selectedClientMaster.id,
+        currentName: selectedClientMaster.name,
+        nextName: selectedClientMaster.name,
+        brandedCvFormat
+      });
+      setClientRecords((current) => mergeClientRecordsByIdentity(current, [result]));
+      setStatus("loginClientRename", "Client branded CV format saved.", "ok");
     } catch (error) {
       setStatus("loginClientRename", String(error?.message || error), "error");
     } finally {
@@ -31762,6 +31785,21 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                       </div>
                     ) : null}
                   </label>
+                  {isSettingsAdmin ? (
+                    <label>
+                      <span>Branded CV format</span>
+                      <select
+                        disabled={jobDraftReadOnly || jobActionBusy}
+                        value={jobDraft.brandedCvFormat || "use_client_default"}
+                        onChange={(e) => setJobDraft((current) => ({ ...current, brandedCvFormat: e.target.value }))}
+                      >
+                        <option value="use_client_default">Use Client Default</option>
+                        <option value="standard">Standard Branded CV</option>
+                        <option value="intelligence_report">Branded CV with Intelligence Report</option>
+                      </select>
+                      <span className="field-help">Admin-only. This JD setting overrides the client default when saved.</span>
+                    </label>
+                  ) : null}
                   <label><span>Location</span><input disabled={jobDraftReadOnly || jobActionBusy} value={jobDraft.location} onChange={(e) => setJobDraft((c) => ({ ...c, location: e.target.value }))} placeholder="Mumbai / Bengaluru / Remote" /></label>
                   <label><span>Work mode</span><select disabled={jobDraftReadOnly || jobActionBusy} value={jobDraft.workMode} onChange={(e) => setJobDraft((c) => ({ ...c, workMode: e.target.value }))}><option value="">Not specified</option><option value="Remote">Remote</option><option value="Hybrid">Hybrid</option><option value="Work from office">Work from office</option></select></label>
                   {isSettingsAdmin && hasSaasUnlimitedAccess && !jobDraftReadOnly ? (
@@ -33124,6 +33162,7 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                           <label><span>GSTIN</span><input disabled={!isSettingsAdmin} value={clientMasterBillingDraft.gstin} onChange={(e) => setClientMasterBillingDraft((current) => ({ ...current, gstin: e.target.value.toUpperCase() }))} /></label>
                           <label><span>State</span><input disabled={!isSettingsAdmin} value={clientMasterBillingDraft.state} onChange={(e) => setClientMasterBillingDraft((current) => ({ ...current, state: e.target.value }))} /></label>
                           <label><span>State code</span><input disabled={!isSettingsAdmin} value={clientMasterBillingDraft.stateCode} onChange={(e) => setClientMasterBillingDraft((current) => ({ ...current, stateCode: e.target.value }))} /></label>
+                          <label><span>Branded CV format</span><select disabled={!isSettingsAdmin || !!clientMasterActionBusy} value={selectedClientMaster.brandedCvFormat || "standard"} onChange={(e) => void saveClientMasterBrandedCvFormat(e.target.value)}><option value="standard">Standard Branded CV</option><option value="intelligence_report">Branded CV with Intelligence Report</option></select><span className="field-help">Admin-only default for this client. Individual JDs can override it.</span></label>
                           <label className="span-all"><span>Billing address</span><textarea rows="3" disabled={!isSettingsAdmin} value={clientMasterBillingDraft.address} onChange={(e) => setClientMasterBillingDraft((current) => ({ ...current, address: e.target.value }))} /></label>
                         </div>
                         <div className="button-row tight">

@@ -487,6 +487,9 @@ function sanitizeCompanyClient(client) {
     billingStateCode: String(client.billingStateCode ?? client.billing_state_code ?? "").trim(),
     publicCompanyLine: String(client.publicCompanyLine ?? client.public_company_line ?? "").trim(),
     publicPostingTitle: String(client.publicPostingTitle ?? client.public_posting_title ?? client.publicTitle ?? client.public_title ?? "").trim(),
+    brandedCvFormat: ["standard", "intelligence_report"].includes(String(client.brandedCvFormat ?? client.branded_cv_format ?? "").trim())
+      ? String(client.brandedCvFormat ?? client.branded_cv_format).trim()
+      : "standard",
     presetLabel: String(client.presetLabel ?? client.preset_label ?? "").trim(),
     presetColumns: String(client.presetColumns ?? client.preset_columns ?? "").trim(),
     presetUpdatedAt: client.presetUpdatedAt ?? client.preset_updated_at ?? null,
@@ -599,6 +602,9 @@ function sanitizeJob(job) {
     closeReason: job.closeReason ?? job.close_reason ?? p.closeReason ?? p.close_reason ?? "",
     closedAt: job.closedAt ?? job.closed_at ?? p.closedAt ?? p.closed_at ?? null,
     closedBy: job.closedBy ?? job.closed_by ?? p.closedBy ?? p.closed_by ?? "",
+    brandedCvFormat: ["use_client_default", "standard", "intelligence_report"].includes(String(job.brandedCvFormat ?? job.branded_cv_format ?? p.brandedCvFormat ?? "").trim())
+      ? String(job.brandedCvFormat ?? job.branded_cv_format ?? p.brandedCvFormat).trim()
+      : "use_client_default",
     createdAt: job.createdAt ?? job.created_at ?? p.createdAt ?? null,
     updatedAt: job.updatedAt ?? job.updated_at ?? p.updatedAt ?? null,
     updatedBy: job.updatedBy ?? job.updated_by ?? p.updatedBy ?? null
@@ -2336,7 +2342,7 @@ function assessmentRow(assessment, actor, companyId, options = {}) {
 const jobRow = (job) => {
   const j = sanitizeJob(job);
   const id = persistedJobId(j.id);
-  return { id, company_id: j.companyId, title: j.title, client_name: j.clientName || "", job_description: j.jobDescription || "", must_have_skills: j.mustHaveSkills || "", red_flags: j.redFlags || "", recruiter_notes: j.recruiterNotes || "", standard_questions: j.standardQuestions || "", jd_shortcuts: j.jdShortcuts || "", created_at: j.createdAt || new Date().toISOString(), updated_at: j.updatedAt || new Date().toISOString(), updated_by: j.updatedBy || "", payload: { ...j, id } };
+  return { id, company_id: j.companyId, title: j.title, client_name: j.clientName || "", job_description: j.jobDescription || "", must_have_skills: j.mustHaveSkills || "", red_flags: j.redFlags || "", recruiter_notes: j.recruiterNotes || "", standard_questions: j.standardQuestions || "", jd_shortcuts: j.jdShortcuts || "", branded_cv_format: j.brandedCvFormat || "use_client_default", created_at: j.createdAt || new Date().toISOString(), updated_at: j.updatedAt || new Date().toISOString(), updated_by: j.updatedBy || "", payload: { ...j, id } };
 };
 
 let seedPromise = null;
@@ -3558,6 +3564,9 @@ async function saveCompanyJob({ actorUserId, companyId, job }) {
       closeReason,
       closedAt,
       closedBy,
+      brandedCvFormat: ["use_client_default", "standard", "intelligence_report"].includes(String(job.brandedCvFormat || job.branded_cv_format || "").trim())
+        ? String(job.brandedCvFormat || job.branded_cv_format).trim()
+        : (existingJob?.brandedCvFormat || "use_client_default"),
       createdAt: ix >= 0 ? store.jobs[ix].createdAt : now,
       updatedAt: now,
       updatedBy: actor.email
@@ -4375,6 +4384,7 @@ async function saveCompanyClientsRow({ companyId, clients, actorEmail = "" }) {
         billingStateCode: item.billingStateCode || "",
         publicCompanyLine: item.publicCompanyLine || "",
         publicPostingTitle: item.publicPostingTitle || "",
+        brandedCvFormat: item.brandedCvFormat || "standard",
         presetLabel: item.presetLabel || "",
         presetColumns: item.presetColumns || "",
         presetUpdatedAt: item.presetUpdatedAt || null,
@@ -4400,6 +4410,7 @@ async function saveCompanyClientsRow({ companyId, clients, actorEmail = "" }) {
     billing_state_code: item.billingStateCode || "",
     public_company_line: item.publicCompanyLine || "",
     public_posting_title: item.publicPostingTitle || "",
+    branded_cv_format: item.brandedCvFormat || "standard",
     preset_label: item.presetLabel || "",
     preset_columns: item.presetColumns || "",
     preset_updated_at: item.presetUpdatedAt || null,
@@ -4451,7 +4462,7 @@ async function getCompanyClients(companyId) {
   }
   return merged;
 }
-async function createCompanyClient({ actorUserId, companyId, name, aboutCompany = "", publicCompanyLine = "", publicPostingTitle = "", presetLabel = "", presetColumns = "", billingLegalName = "", billingAddress = "", billingGstin = "", billingState = "", billingStateCode = "" }) {
+async function createCompanyClient({ actorUserId, companyId, name, aboutCompany = "", publicCompanyLine = "", publicPostingTitle = "", brandedCvFormat = "", presetLabel = "", presetColumns = "", billingLegalName = "", billingAddress = "", billingGstin = "", billingState = "", billingStateCode = "" }) {
   const actor = sanitizeUser(await getUserById(actorUserId, companyId));
   if (!actor || String(actor.role || "").toLowerCase() !== "admin") throw new Error("Only an admin can create clients.");
   const scopedCompanyId = String(companyId || "").trim();
@@ -4474,6 +4485,7 @@ async function createCompanyClient({ actorUserId, companyId, name, aboutCompany 
     billingStateCode: String(billingStateCode || existing?.billingStateCode || "").trim(),
     publicCompanyLine: String(publicCompanyLine || existing?.publicCompanyLine || "").trim(),
     publicPostingTitle: String(publicPostingTitle || existing?.publicPostingTitle || "").trim(),
+    brandedCvFormat: ["standard", "intelligence_report"].includes(String(brandedCvFormat || "").trim()) ? String(brandedCvFormat).trim() : (existing?.brandedCvFormat || "standard"),
     presetLabel: String(presetLabel || existing?.presetLabel || "").trim(),
     presetColumns: String(presetColumns || existing?.presetColumns || "").trim(),
     presetUpdatedAt: (String(presetLabel || presetColumns || "").trim() || existing?.presetUpdatedAt) ? now : null,
@@ -4502,7 +4514,7 @@ async function createCompanyClient({ actorUserId, companyId, name, aboutCompany 
   }
   return nextClient;
 }
-async function updateCompanyClientRecord({ actorUserId, companyId, clientId = "", currentName = "", nextName = "", archived, aboutCompany, publicCompanyLine, publicPostingTitle, presetLabel, presetColumns, billingLegalName, billingAddress, billingGstin, billingState, billingStateCode }) {
+async function updateCompanyClientRecord({ actorUserId, companyId, clientId = "", currentName = "", nextName = "", archived, aboutCompany, publicCompanyLine, publicPostingTitle, brandedCvFormat, presetLabel, presetColumns, billingLegalName, billingAddress, billingGstin, billingState, billingStateCode }) {
   const actor = sanitizeUser(await getUserById(actorUserId, companyId));
   if (!actor || String(actor.role || "").toLowerCase() !== "admin") throw new Error("Only an admin can update clients.");
   const scopedCompanyId = String(companyId || "").trim();
@@ -4532,6 +4544,7 @@ async function updateCompanyClientRecord({ actorUserId, companyId, clientId = ""
     billingStateCode: billingStateCode !== undefined ? String(billingStateCode || "").trim() : matched.billingStateCode,
     publicCompanyLine: publicCompanyLine !== undefined ? String(publicCompanyLine || "").trim() : matched.publicCompanyLine,
     publicPostingTitle: publicPostingTitle !== undefined ? String(publicPostingTitle || "").trim() : matched.publicPostingTitle,
+    brandedCvFormat: brandedCvFormat !== undefined && ["standard", "intelligence_report"].includes(String(brandedCvFormat || "").trim()) ? String(brandedCvFormat).trim() : matched.brandedCvFormat,
     presetLabel: nextPresetLabel,
     presetColumns: nextPresetColumns,
     presetUpdatedAt: presetTouched ? now : matched.presetUpdatedAt,
