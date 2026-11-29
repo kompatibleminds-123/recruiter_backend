@@ -18417,11 +18417,7 @@ const server = http.createServer(async (req, res) => {
       const recipientEmail = normalizeMarketingEmail(body.recipientEmail || "");
       const senderUserId = await resolveAllowedMarketingSenderUserId(actor, body.senderUserId);
       const users = await listCompanyUsers(String(actor.companyId || "").trim());
-      const internalEmails = new Set((Array.isArray(users) ? users : []).map((item) => normalizeMarketingEmail(item?.email || "")).filter(Boolean));
-      internalEmails.add(normalizeMarketingEmail(actor.email || ""));
-      if (!recipientEmail || !internalEmails.has(recipientEmail)) {
-        throw new Error("Sample email can only be sent to an internal RecruitDesk team email.");
-      }
+      if (!recipientEmail) throw new Error("Enter a valid test recipient email.");
       const senderUser = (Array.isArray(users) ? users : []).find((item) => String(item?.id || "").trim() === senderUserId) || actor;
       const senderActor = {
         ...actor,

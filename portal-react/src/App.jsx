@@ -8589,6 +8589,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
   const [templateLabelFilter, setTemplateLabelFilter] = useState("");
   const [campaignSearchText, setCampaignSearchText] = useState("");
   const [campaignLabelFilter, setCampaignLabelFilter] = useState("");
+  const [campaignSampleRecipientEmail, setCampaignSampleRecipientEmail] = useState(() => String(currentUser?.email || "").trim());
   const [prospectDraft, setProspectDraft] = useState({ name: "", email: "", phone: "", companyName: "", designation: "", categoriesText: "" });
   const [campaignDraft, setCampaignDraft] = useState({ name: "", category: "", sendGapMinutes: 5, dailyCap: 50, senderUserId: "" });
   const [editingProspectId, setEditingProspectId] = useState("");
@@ -9257,6 +9258,26 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
     });
     setOk(`Brevo campaign created and sent to ${sent} recipient(s). Track delivery in Brevo Marketing Campaigns.`);
     await refreshLight("campaigns");
+  }
+
+  async function sendActiveCampaignSample() {
+    if (!activeCampaign || !activeCampaignTemplate) throw new Error("Select a campaign with an email template first.");
+    const recipientEmail = String(campaignSampleRecipientEmail || "").trim();
+    if (!recipientEmail) throw new Error("Enter a test recipient email first.");
+    const proceed = window.confirm(`Send one sample of "${activeCampaignTemplate.template_name || activeCampaignTemplate.subject || "this template"}" to ${recipientEmail}? This will not add, queue or email any campaign contact.`);
+    if (!proceed) return;
+    setSaving(true);
+    try {
+      await api("/company/marketing/test-email", token, "POST", {
+        recipientEmail,
+        senderUserId: String(activeCampaign?.sender_user_id || currentUser?.id || "").trim(),
+        subject: String(activeCampaignTemplate?.subject || "").trim(),
+        bodyText: String(activeCampaignTemplate?.body_text || "").trim()
+      });
+      setOk(`Sample sent to ${recipientEmail}. No campaign contact was added or emailed.`);
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function clearSelectedCampaignQueue(scope = "ready_only") {
@@ -10136,6 +10157,21 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
               }}
             />
           </div>
+          {activeCampaign ? (
+            <div className="item-card compact-card" style={{ marginTop: 12 }}>
+              <div className="item-subtitle">Send a sample before launch</div>
+              <p className="muted" style={{ margin: "6px 0 10px" }}>Sends one rendered preview only. It does not add, queue or send to campaign contacts.</p>
+              <div className="button-row tight" style={{ alignItems: "end", flexWrap: "wrap" }}>
+                <label style={{ minWidth: 280, flex: "1 1 280px" }}>
+                  <span>Test recipient email</span>
+                  <input type="email" value={campaignSampleRecipientEmail} onChange={(e) => setCampaignSampleRecipientEmail(e.target.value)} placeholder="your.email@company.com" disabled={saving || !activeCampaignTemplate} />
+                </label>
+                <button type="button" className="ghost-btn" disabled={saving || !activeCampaignTemplate || !String(campaignSampleRecipientEmail || "").trim()} onClick={() => void sendActiveCampaignSample().catch(setErr)}>
+                  {saving ? "Sending sample..." : "Send sample"}
+                </button>
+              </div>
+            </div>
+          ) : null}
           <div className="campaign-format-guide">
             <div>
               <strong>Excel upload format</strong>
