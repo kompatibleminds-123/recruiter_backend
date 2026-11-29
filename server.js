@@ -7312,26 +7312,19 @@ async function getCandidateIntelligenceSettings(companyId) {
   };
 }
 
-async function resolveCandidateIntelligenceContext({ actor, candidateId, jobId, jobTitle = "", clientName: requestedClientName = "", assessmentId = "" }) {
+async function resolveCandidateIntelligenceContext({ actor, candidateId, jobId, assessmentId = "" }) {
   const [candidate, jobs, clients] = await Promise.all([
     getVisibleCandidateForActor(actor, candidateId),
     listCompanyJobs(actor.companyId, actor.id, { includeArchived: true, viewerRole: actor.role, includeJobShortcuts: false }),
     getCompanyClients(actor.companyId)
   ]);
-  const safeJobTitle = String(jobTitle || "").trim().toLowerCase();
-  const safeClientName = candidateIntelligenceClientKey(requestedClientName);
-  const job = (jobs || []).find((item) => String(item?.id || "").trim() === String(jobId || "").trim())
-    || (jobs || []).find((item) => {
-      const titleMatches = safeJobTitle && String(item?.title || "").trim().toLowerCase() === safeJobTitle;
-      if (!titleMatches) return false;
-      return !safeClientName || candidateIntelligenceClientKey(item?.clientName || item?.client_name) === safeClientName;
-    });
+  const job = (jobs || []).find((item) => String(item?.id || "").trim() === String(jobId || "").trim());
   if (!job) throw new Error("JD not found in this company.");
   const linkedAssessmentId = String(assessmentId || candidate?.assessment_id || candidate?.assessmentId || "").trim();
   const assessment = linkedAssessmentId
     ? await getAssessmentById({ companyId: actor.companyId, assessmentId: linkedAssessmentId }).catch(() => null)
     : null;
-  const clientName = String(job?.clientName || job?.client_name || assessment?.clientName || requestedClientName || candidate?.client_name || "").trim();
+  const clientName = String(job?.clientName || job?.client_name || assessment?.clientName || candidate?.client_name || "").trim();
   const client = (clients || []).find((item) => candidateIntelligenceClientKey(item?.name) === candidateIntelligenceClientKey(clientName)) || null;
   return { candidate, job, assessment, client, clientName };
 }
@@ -23378,27 +23371,6 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === "POST" && requestUrl.pathname === "/company/candidate-intelligence/resolve-format") {
-    try {
-      const actor = await requireSessionUser(getBearerToken(req));
-      const body = await readJsonBody(req);
-      const candidateId = String(body?.candidateId || body?.candidate_id || "").trim();
-      if (!candidateId) throw new Error("candidateId is required.");
-      const context = await resolveCandidateIntelligenceContext({
-        actor,
-        candidateId,
-        jobId: String(body?.jobId || body?.job_id || "").trim(),
-        jobTitle: String(body?.jobTitle || body?.job_title || body?.jdTitle || "").trim(),
-        clientName: String(body?.clientName || body?.client_name || "").trim(),
-        assessmentId: String(body?.assessmentId || body?.assessment_id || "").trim()
-      });
-      sendJson(res, 200, { ok: true, result: { format: resolveEffectiveCvFormat({ client: context.client || {}, job: context.job || {} }), jobId: String(context.job?.id || "").trim() } });
-    } catch (error) {
-      sendJson(res, 400, { ok: false, error: String(error.message || error) });
-    }
-    return;
-  }
-
   if (req.method === "POST" && requestUrl.pathname === "/company/candidate-intelligence/prepare") {
     try {
       const actor = await requireSessionUser(getBearerToken(req));
@@ -23406,17 +23378,9 @@ const server = http.createServer(async (req, res) => {
       const candidateId = String(body?.candidateId || body?.candidate_id || "").trim();
       const jobId = String(body?.jobId || body?.job_id || "").trim();
       const assessmentId = String(body?.assessmentId || body?.assessment_id || "").trim();
-      if (!candidateId) throw new Error("candidateId is required.");
+      if (!candidateId || !jobId) throw new Error("candidateId and jobId are required.");
 
-      const context = await resolveCandidateIntelligenceContext({
-        actor,
-        candidateId,
-        jobId,
-        jobTitle: String(body?.jobTitle || body?.job_title || body?.jdTitle || "").trim(),
-        clientName: String(body?.clientName || body?.client_name || "").trim(),
-        assessmentId
-      });
-      const resolvedJobId = String(context.job?.id || "").trim();
+      const context = await resolveCandidateIntelligenceContext({ actor, candidateId, jobId, assessmentId });
       const effectiveFormat = resolveEffectiveCvFormat({ client: context.client || {}, job: context.job || {} });
       if (effectiveFormat !== CV_FORMATS.INTELLIGENCE_REPORT) {
         sendJson(res, 200, { ok: true, result: { format: CV_FORMATS.STANDARD, action: "standard_cv" } });
@@ -23432,7 +23396,7 @@ const server = http.createServer(async (req, res) => {
       const existing = await findCurrentCandidateIntelligenceReport({
         companyId: actor.companyId,
         candidateId,
-        jobId: resolvedJobId,
+        jobId,
         clientName: context.clientName
       });
       if (existing) {
@@ -23464,7 +23428,7 @@ const server = http.createServer(async (req, res) => {
             candidate_id: candidateId,
             client_id: context.client?.id || null,
             client_name: context.clientName,
-            job_id: resolvedJobId,
+            job_id: jobId,
             assessment_id: context.assessment?.id || assessmentId || null,
             status: "generating",
             source_fingerprint: source.fingerprint,
@@ -23477,7 +23441,7 @@ const server = http.createServer(async (req, res) => {
           prefer: "return=minimal"
         });
       } catch (error) {
-        const concurrent = await findCurrentCandidateIntelligenceReport({ companyId: actor.companyId, candidateId, jobId: resolvedJobId, clientName: context.clientName });
+        const concurrent = await findCurrentCandidateIntelligenceReport({ companyId: actor.companyId, candidateId, jobId, clientName: context.clientName });
         if (concurrent) {
           sendJson(res, 200, { ok: true, result: { format: CV_FORMATS.INTELLIGENCE_REPORT, action: concurrent.status === "generating" ? "generating" : "review", report: concurrent, reused: true } });
           return;
