@@ -3844,6 +3844,71 @@ textarea { min-height: 92px; resize: vertical; }
   border-color: #b9daf0;
   background: linear-gradient(180deg, #fbfdff 0%, #f3f9ff 100%);
 }
+.template-preview-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.template-preview-switch {
+  display: inline-flex;
+  gap: 0.35rem;
+  padding: 0.3rem;
+  border: 1px solid #cfdef4;
+  border-radius: 12px;
+  background: #ffffff;
+}
+.template-preview-switch button {
+  min-height: 34px;
+  padding: 0.4rem 0.7rem;
+  font-size: 0.82rem;
+}
+.template-email-shell {
+  margin-top: 1rem;
+  overflow: hidden;
+  border: 1px solid #c9d8ed;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 10px 28px rgba(15, 43, 82, 0.08);
+  transition: max-width 0.2s ease;
+}
+.template-email-shell.is-desktop {
+  width: 100%;
+  max-width: 760px;
+}
+.template-email-shell.is-mobile {
+  width: 100%;
+  max-width: 390px;
+  margin-left: auto;
+  margin-right: auto;
+}
+.template-email-subject {
+  display: grid;
+  gap: 0.28rem;
+  padding: 0.8rem 1rem;
+  border-bottom: 1px solid #e0e9f5;
+  color: #152d54;
+  font-weight: 700;
+  word-break: break-word;
+}
+.template-email-subject span {
+  color: #6b7f9f;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.template-email-body {
+  min-height: 160px;
+  padding: 1.15rem;
+  color: #1f2937;
+  overflow-wrap: anywhere;
+}
+.template-email-body img {
+  max-width: 100% !important;
+  height: auto !important;
+}
 .drilldown-toolbar {
   border: 1px solid var(--border);
   border-radius: 16px;

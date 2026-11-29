@@ -36,6 +36,7 @@ const RECRUITDESK_EXTENSION_URL = "https://chromewebstore.google.com/detail/recr
 const APP_VERSION_RELOAD_GUARD_PREFIX = "recruitdesk_portal_version_reload_once_v1:";
 const CAMPAIGN_CONTACT_CSV_HEADER = "name,email,company,designation,category";
 const MARKETING_GREETING_MARKER = "RECRUITDESK_GREETING_V1";
+const KOMPATIBLE_MINDS_LOGO_URL = "https://kompatibleminds.com/wp-content/uploads/2026/11/KM-Logo-1.png";
 
 function splitMarketingHybridBody(value = "") {
   const raw = String(value || "");
@@ -8583,6 +8584,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
   const [templatePreviewProspects, setTemplatePreviewProspects] = useState([]);
   const [templatePreviewResult, setTemplatePreviewResult] = useState(null);
   const [templatePreviewLoading, setTemplatePreviewLoading] = useState(false);
+  const [templatePreviewViewport, setTemplatePreviewViewport] = useState("desktop");
   const [templateSearchText, setTemplateSearchText] = useState("");
   const [templateLabelFilter, setTemplateLabelFilter] = useState("");
   const [campaignSearchText, setCampaignSearchText] = useState("");
@@ -9024,6 +9026,30 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
       node.focus();
       node.setSelectionRange(nextCaret, nextCaret);
     });
+  }
+
+  function insertTemplateHtmlBlock(block, duplicateText = "") {
+    const nextBlock = String(block || "").trim();
+    if (!nextBlock) return;
+    if (duplicateText && String(templateHtmlContent || "").includes(duplicateText)) {
+      setErr("This block is already in the HTML content.");
+      return;
+    }
+    setTemplateHtmlContent((current) => `${String(current || "").trim()}${String(current || "").trim() ? "\n\n" : ""}${nextBlock}`);
+  }
+
+  function insertKompatibleMindsLogo() {
+    insertTemplateHtmlBlock(
+      `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 22px;"><tr><td align="left"><img src="${KOMPATIBLE_MINDS_LOGO_URL}" alt="Kompatible Minds" width="190" style="display:block;width:190px;max-width:100%;height:auto;border:0;outline:none;text-decoration:none;" /></td></tr></table>`,
+      KOMPATIBLE_MINDS_LOGO_URL
+    );
+  }
+
+  function insertBrevoUnsubscribeFooter() {
+    insertTemplateHtmlBlock(
+      `<p style="margin:28px 0 0;font-family:Arial,sans-serif;font-size:12px;line-height:1.5;color:#64748b;text-align:center;">You are receiving this email from Kompatible Minds. <a href="{{ unsubscribe }}" style="color:#64748b;text-decoration:underline;">Unsubscribe</a></p>`,
+      "{{ unsubscribe }}"
+    );
   }
 
   async function handleCsvFileImport(file) {
@@ -9637,7 +9663,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
             value={campaignContactsPaste}
             onChange={(e) => setCampaignContactsPaste(e.target.value)}
             rows={7}
-            placeholder={"Priya Shah,priya@acme.com,Acme Pvt Ltd,HR Director,9876543210,GCC HR\nRahul Mehta,rahul@globex.com,Globex,Founder,9898989898,GCC HR"}
+            placeholder={"Priya Shah,priya@acme.com,Acme Pvt Ltd,HR Director,GCC HR\nRahul Mehta,rahul@globex.com,Globex,Founder,GCC HR"}
             disabled={saving}
             style={{ marginTop: 8, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" }}
           />
@@ -9832,7 +9858,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
           ) : null}
         </div>
         <div className="item-card compact-card" style={{ marginTop: 12 }}>
-          <div className="item-subtitle">Click placeholders to insert</div>
+          <div className="item-subtitle">Personalisation and email blocks</div>
           <div className="button-row tight" style={{ marginTop: 8, flexWrap: "wrap" }}>
             {templateSubjectPlaceholderTokens.map((token) => (
               <button key={`subject-${token}`} type="button" className="ghost-btn" onClick={() => insertTemplatePlaceholder("subject", token)}>
@@ -9847,6 +9873,11 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
               </button>
             ))}
           </div>
+          <div className="button-row tight" style={{ marginTop: 8, flexWrap: "wrap" }}>
+            <button type="button" className="ghost-btn" onClick={insertKompatibleMindsLogo}>Insert KM logo</button>
+            <button type="button" className="ghost-btn" onClick={insertBrevoUnsubscribeFooter}>Add unsubscribe footer</button>
+          </div>
+          <p className="muted" style={{ margin: "10px 0 0" }}>Brevo adds a required unsubscribe option to marketing campaigns. Add the footer above when you want to control its placement and wording.</p>
         </div>
         <div className="button-row tight">
           <button disabled={!selectedCampaignId} onClick={() => void (async () => {
@@ -9899,11 +9930,19 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
         {templatePreviewLoading ? <div className="muted template-preview-updating">Updating preview...</div> : null}
         {templatePreviewResult ? (
           <div className="item-card compact-card template-live-preview">
-            <div className="item-subtitle">Live email preview</div>
-            <div style={{ marginTop: 8 }}><strong>Subject:</strong> {String(templatePreviewResult?.subject || "").trim() || "-"}</div>
-            <div style={{ marginTop: 10 }}>
-              <strong>Body:</strong>
-              <div className="input-like" style={{ marginTop: 6, minHeight: 140 }} dangerouslySetInnerHTML={{ __html: String(templatePreviewResult?.bodyHtml || "") }} />
+            <div className="template-preview-heading">
+              <div>
+                <div className="item-subtitle">Live email preview</div>
+                <div className="muted">Updates automatically as you type.</div>
+              </div>
+              <div className="template-preview-switch" role="group" aria-label="Email preview size">
+                <button type="button" className={templatePreviewViewport === "desktop" ? "" : "ghost-btn"} onClick={() => setTemplatePreviewViewport("desktop")}>Desktop</button>
+                <button type="button" className={templatePreviewViewport === "mobile" ? "" : "ghost-btn"} onClick={() => setTemplatePreviewViewport("mobile")}>Mobile</button>
+              </div>
+            </div>
+            <div className={`template-email-shell ${templatePreviewViewport === "mobile" ? "is-mobile" : "is-desktop"}`}>
+              <div className="template-email-subject"><span>Subject</span>{String(templatePreviewResult?.subject || "").trim() || "-"}</div>
+              <div className="template-email-body" dangerouslySetInnerHTML={{ __html: String(templatePreviewResult?.bodyHtml || "") }} />
             </div>
           </div>
         ) : null}
@@ -10110,7 +10149,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
               value={campaignContactsPaste}
               onChange={(e) => setCampaignContactsPaste(e.target.value)}
               rows={7}
-              placeholder={"Priya Shah,priya@acme.com,Acme Pvt Ltd,HR Director,9876543210,GCC HR\nRahul Mehta,rahul@globex.com,Globex,Founder,9898989898,GCC HR"}
+              placeholder={"Priya Shah,priya@acme.com,Acme Pvt Ltd,HR Director,GCC HR\nRahul Mehta,rahul@globex.com,Globex,Founder,GCC HR"}
               disabled={saving}
               style={{ marginTop: 8, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" }}
             />

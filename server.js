@@ -6105,6 +6105,16 @@ function isKompatibleMindsMarketingEmail(value = "") {
   return /^[^\s@]+@kompatibleminds\.com$/i.test(normalizeMarketingEmail(value));
 }
 
+const BREVO_UNSUBSCRIBE_PLACEHOLDER_TOKEN = "__RECRUITDESK_BREVO_UNSUBSCRIBE__";
+
+function protectBrevoUnsubscribePlaceholder(value = "") {
+  return String(value || "").replace(/{{\s*unsubscribe\s*}}/gi, BREVO_UNSUBSCRIBE_PLACEHOLDER_TOKEN);
+}
+
+function restoreBrevoUnsubscribePlaceholder(value = "", replacement = "{{ unsubscribe }}") {
+  return String(value || "").split(BREVO_UNSUBSCRIBE_PLACEHOLDER_TOKEN).join(replacement);
+}
+
 function getBrevoCandidateCampaignConfig() {
   const apiKey = String(process.env.BREVO_API_KEY || "").trim();
   const senderEmail = normalizeMarketingEmail(process.env.BREVO_SENDER_EMAIL || "");
@@ -6180,7 +6190,7 @@ async function createAndSendBrevoMarketingCampaign(config, senderActor = {}, cam
   const senderEmail = isKompatibleMindsMarketingEmail(requestedSenderEmail) ? requestedSenderEmail : config.senderEmail;
   if (!isKompatibleMindsMarketingEmail(senderEmail)) throw new Error("A verified @kompatibleminds.com sender is required for marketing campaigns.");
   const replyToEmail = senderEmail;
-  const campaignBodyTemplate = sanitizeBrevoEmailHtml(convertRecruitDeskPlaceholdersForBrevo(String(template?.body_text || template?.bodyText || ""))).cleanBody
+  const campaignBodyTemplate = protectBrevoUnsubscribePlaceholder(sanitizeBrevoEmailHtml(convertRecruitDeskPlaceholdersForBrevo(String(template?.body_text || template?.bodyText || ""))).cleanBody)
     .replace(/{{\s*(?:candidate_?name|name|first_?name)\s*}}/gi, "there");
   const baseBody = renderMarketingTemplate(campaignBodyTemplate, {}, {
     senderName,
@@ -6188,17 +6198,18 @@ async function createAndSendBrevoMarketingCampaign(config, senderActor = {}, cam
     senderPhone: String(senderActor?.phone || senderActor?.mobile || "").trim(),
     senderCompany: "Kompatible Minds"
   }).replace(/{{[^}]+}}/g, "");
-  const hasHtmlBody = /<[^>]+>/.test(baseBody);
+  const campaignHtmlBody = restoreBrevoUnsubscribePlaceholder(baseBody);
+  const hasHtmlBody = /<[^>]+>/.test(campaignHtmlBody);
   const htmlContent = hasHtmlBody
-    ? baseBody
-    : `<pre style="font-family:Arial,sans-serif;white-space:pre-wrap;line-height:1.55;">${escapeHtml(baseBody)}</pre>`;
+    ? campaignHtmlBody
+    : `<pre style="font-family:Arial,sans-serif;white-space:pre-wrap;line-height:1.55;">${escapeHtml(campaignHtmlBody)}</pre>`;
   const baseSubject = renderMarketingTemplate(convertRecruitDeskPlaceholdersForBrevo(String(template?.subject || "")), {}, {
     senderName,
     senderEmail: replyToEmail,
     senderPhone: String(senderActor?.phone || senderActor?.mobile || "").trim(),
     senderCompany: "Kompatible Minds"
   }).replace(/{{[^}]+}}/g, "").trim();
-  if (!baseSubject || !baseBody.trim()) throw new Error("Campaign subject and body are required.");
+  if (!baseSubject || !campaignHtmlBody.trim()) throw new Error("Campaign subject and body are required.");
   const created = await callBrevoCandidateCampaignApi(config, "/emailCampaigns", {
     name: `RecruitDesk · ${String(campaign?.name || "Campaign").trim()}`.slice(0, 120),
     subject: baseSubject,
@@ -18375,7 +18386,7 @@ const server = http.createServer(async (req, res) => {
         companyId: String(actor.companyId || "").trim()
       };
       const subject = String(body.subject || "").trim();
-      const bodyText = sanitizeBrevoEmailHtml(stripMarketingTemplateAttachment(String(body.bodyText || "")).cleanBody).cleanBody.trim();
+      const bodyText = protectBrevoUnsubscribePlaceholder(sanitizeBrevoEmailHtml(stripMarketingTemplateAttachment(String(body.bodyText || "")).cleanBody).cleanBody.trim());
       if (!subject || !bodyText) throw new Error("Sample subject and body are required.");
       const sampleProspect = {
         name: "Sample Candidate",
@@ -18392,12 +18403,12 @@ const server = http.createServer(async (req, res) => {
         senderPhone: "",
         senderCompany: "Kompatible Minds"
       });
-      const renderedBody = renderMarketingTemplate(bodyText, sampleProspect, {
+      const renderedBody = restoreBrevoUnsubscribePlaceholder(renderMarketingTemplate(bodyText, sampleProspect, {
         senderName: senderActor.name,
         senderEmail: senderActor.email,
         senderPhone: "",
         senderCompany: "Kompatible Minds"
-      });
+      }), "#");
       const hasHtmlBody = /<[^>]+>/.test(renderedBody);
       const text = hasHtmlBody ? stripHtmlForText(renderedBody) : renderedBody;
       const html = hasHtmlBody ? renderedBody : `<pre style="font-family:Arial,sans-serif;white-space:pre-wrap;">${escapeHtml(text)}</pre>`;
@@ -19134,7 +19145,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const subject = String(body.subject || "").trim();
       const bodyTextRaw = String(body.bodyText || body.body_text || "").trim();
-      const bodyText = sanitizeBrevoEmailHtml(stripMarketingTemplateAttachment(bodyTextRaw).cleanBody).cleanBody;
+      const bodyText = protectBrevoUnsubscribePlaceholder(sanitizeBrevoEmailHtml(stripMarketingTemplateAttachment(bodyTextRaw).cleanBody).cleanBody);
       const prospectId = String(body.prospectId || "").trim();
       if (!subject && !bodyText) throw new Error("Template subject/body is required for preview.");
 
@@ -19164,12 +19175,12 @@ const server = http.createServer(async (req, res) => {
         senderPhone: String(actor?.phone || actor?.mobile || "").trim(),
         senderCompany: String(actor?.company_name || actor?.companyName || "").trim()
       });
-      const renderedBody = renderMarketingTemplate(bodyText, prospect, {
+      const renderedBody = restoreBrevoUnsubscribePlaceholder(renderMarketingTemplate(bodyText, prospect, {
         senderName: String(actor?.name || "").trim(),
         senderEmail: String(actor?.email || "").trim(),
         senderPhone: String(actor?.phone || actor?.mobile || "").trim(),
         senderCompany: String(actor?.company_name || actor?.companyName || "").trim()
-      });
+      }), "#");
       const isHtml = /<[^>]+>/.test(renderedBody);
       sendJson(res, 200, {
         ok: true,
