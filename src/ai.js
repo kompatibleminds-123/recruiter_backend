@@ -178,7 +178,7 @@ function assertStrictSchemaCompatibility(schema, path = "root") {
   }
 }
 
-async function callOpenAiJsonSchema({ apiKey, prompt, model, schemaName, schema }) {
+async function callOpenAiJsonSchema({ apiKey, prompt, model, schemaName, schema, maxAttempts }) {
   if (!apiKey) {
     throw new Error("Missing OpenAI API key for backend generation.");
   }
@@ -200,7 +200,8 @@ async function callOpenAiJsonSchema({ apiKey, prompt, model, schemaName, schema 
   return callOpenAiResponsesJsonWithRetry({
     apiKey,
     requestBody,
-    errorPrefix: "OpenAI request failed"
+    errorPrefix: "OpenAI request failed",
+    maxAttempts
   });
 }
 
@@ -324,10 +325,10 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function callOpenAiResponsesJsonWithRetry({ apiKey, requestBody, errorPrefix = "OpenAI request failed" }) {
-  const maxAttempts = 3;
+async function callOpenAiResponsesJsonWithRetry({ apiKey, requestBody, errorPrefix = "OpenAI request failed", maxAttempts = 3 }) {
+  const safeMaxAttempts = Math.max(1, Math.min(3, Number(maxAttempts) || 3));
   let lastError = null;
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+  for (let attempt = 1; attempt <= safeMaxAttempts; attempt += 1) {
     try {
       const response = await fetch("https://api.openai.com/v1/responses", {
         method: "POST",
@@ -342,7 +343,7 @@ async function callOpenAiResponsesJsonWithRetry({ apiKey, requestBody, errorPref
         const errorText = await response.text();
         const error = new Error(`${errorPrefix}: ${response.status} ${errorText}`);
         error.status = response.status;
-        if (attempt < maxAttempts && isRetriableOpenAiStatus(response.status)) {
+        if (attempt < safeMaxAttempts && isRetriableOpenAiStatus(response.status)) {
           await sleep(450 * attempt);
           continue;
         }
@@ -355,7 +356,7 @@ async function callOpenAiResponsesJsonWithRetry({ apiKey, requestBody, errorPref
       lastError = error;
       const status = Number(error?.status || 0);
       const isNetworkLike = !status && /fetch|network|timeout|socket|ECONN|ENOTFOUND|EAI_AGAIN/i.test(String(error?.message || ""));
-      if (attempt < maxAttempts && (isRetriableOpenAiStatus(status) || isNetworkLike)) {
+      if (attempt < safeMaxAttempts && (isRetriableOpenAiStatus(status) || isNetworkLike)) {
         await sleep(450 * attempt);
         continue;
       }
