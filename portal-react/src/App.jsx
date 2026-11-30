@@ -29924,27 +29924,27 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                     <span className="captured-copy-excel-btn__icon" aria-hidden="true">X</span>
                     <span>Copy Excel</span>
                   </button>
-                {String(state.user?.role || "").toLowerCase() === "admin" ? (
+                {capturedCandidates.length ? (
+                  <button
+                    className="ghost-btn"
+                    onClick={() => setBulkAssignCandidateIds((current) => Array.from(new Set([
+                      ...current,
+                      ...capturedCandidates.map((item) => String(item?.id || "").trim()).filter(Boolean)
+                    ])))}
+                  >
+                    {`Select page (${capturedCandidates.length})`}
+                  </button>
+                ) : null}
+                {bulkAssignCandidateIds.length ? (
                   <>
-                      {capturedCandidates.length ? (
-                        <button
-                          className="ghost-btn"
-                          onClick={() => setBulkAssignCandidateIds((current) => Array.from(new Set([
-                            ...current,
-                            ...capturedCandidates.map((item) => String(item?.id || "").trim()).filter(Boolean)
-                          ])))}
-                        >
-                          {`Select page (${capturedCandidates.length})`}
-                        </button>
-                      ) : null}
-                      {bulkAssignCandidateIds.length ? (
-                        <>
-                          <button className="ghost-btn" onClick={() => setBulkAssignCandidateIds([])}>
-                            Clear selection ({bulkAssignCandidateIds.length})
-                          </button>
-                          <button onClick={() => void attachSelectedCapturedCandidatesToCampaign()}>
-                            {`Email selected (${bulkAssignCandidateIds.length})`}
-                          </button>
+                    <button className="ghost-btn" onClick={() => setBulkAssignCandidateIds([])}>
+                      Clear selection ({bulkAssignCandidateIds.length})
+                    </button>
+                    <button onClick={() => void attachSelectedCapturedCandidatesToCampaign()}>
+                      {`Email selected (${bulkAssignCandidateIds.length})`}
+                    </button>
+                    {String(state.user?.role || "").toLowerCase() === "admin" ? (
+                      <>
                           <button
                             onClick={() => {
                               if (!bulkAssignCandidateIds.length) return;
@@ -29960,10 +29960,10 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                           >
                             {`Delete selected (${bulkAssignCandidateIds.length})`}
                           </button>
-                        </>
-                      ) : null}
-                    </>
-                  ) : null}
+                      </>
+                    ) : null}
+                  </>
+                ) : null}
               </div>
               {workspaceDataReady ? (
                 <div className="button-row tight" style={{ justifyContent: "space-between", alignItems: "center", gap: 10 }}>
@@ -30084,21 +30084,19 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                     : "";
                   return (
                     <article className="item-card compact-card captured-note-card" key={item.id}>
-                      {String(state.user?.role || "").toLowerCase() === "admin" ? (
-                        <label className="captured-top-select captured-top-select--card">
-                          <input
-                            type="checkbox"
-                            checked={bulkAssignCandidateIds.includes(String(item?.id || ""))}
-                            onChange={(e) => {
-                              const id = String(item?.id || "");
-                              if (!id) return;
-                              setBulkAssignCandidateIds((current) => e.target.checked
-                                ? Array.from(new Set([...current, id]))
-                                : current.filter((entry) => entry !== id));
-                            }}
-                          />
-                        </label>
-                      ) : null}
+                      <label className="captured-top-select captured-top-select--card">
+                        <input
+                          type="checkbox"
+                          checked={bulkAssignCandidateIds.includes(String(item?.id || ""))}
+                          onChange={(e) => {
+                            const id = String(item?.id || "");
+                            if (!id) return;
+                            setBulkAssignCandidateIds((current) => e.target.checked
+                              ? Array.from(new Set([...current, id]))
+                              : current.filter((entry) => entry !== id));
+                          }}
+                        />
+                      </label>
                       <div className="captured-note-main">
                         <div className="captured-note-col captured-note-col--profile">
                           <div className="captured-note-title-row">
