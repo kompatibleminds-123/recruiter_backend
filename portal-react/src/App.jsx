@@ -22811,6 +22811,21 @@ function PortalApp({ token, onLogout }) {
     }
   }
 
+  function sanitizeRichJdHtmlForEmail(value = "") {
+    const source = String(value || "").trim();
+    if (!source) return "";
+    if (!/<\/?[a-z][\s\S]*>/i.test(source)) {
+      return escapeHtml(source).replace(/\n/g, "<br/>");
+    }
+    return source
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "")
+      .replace(/<\/?(?:iframe|object|embed|form|input|select|textarea|button)\b[^>]*>/gi, "")
+      .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+      .replace(/\s+(href|src)\s*=\s*(["'])\s*javascript:[\s\S]*?\2/gi, (_match, attributeName) => ` ${String(attributeName || "href").toLowerCase()}="#"`)
+      .replace(/<\/?(?:html|head|body)\b[^>]*>/gi, "")
+      .trim();
+  }
+
   function buildDbCampaignJdBodyHtml(job = {}, { introText = "", applyLink = "", jdShareMode = "normal", senderName = "" } = {}) {
     const anonymous = String(jdShareMode || "").trim().toLowerCase() === "anonymous";
     const clientName = String(job?.clientName || job?.client_name || "").trim();
@@ -22822,9 +22837,13 @@ function PortalApp({ token, onLogout }) {
     const aboutCompany = anonymous
       ? (publicCompanyLine || "Confidential company")
       : String(job?.aboutCompany || job?.about_company || "").trim();
+    const rawJd = String(job?.jobDescription || "").trim();
+    const jdHtml = sanitizeRichJdHtmlForEmail(
+      anonymous ? redactClientNameFromText(rawJd, clientName) : rawJd
+    );
     const jdText = anonymous
-      ? redactClientNameFromText(htmlToPlainTextFallback(String(job?.jobDescription || "").trim()), clientName)
-      : htmlToPlainTextFallback(String(job?.jobDescription || "").trim());
+      ? redactClientNameFromText(htmlToPlainTextFallback(rawJd), clientName)
+      : htmlToPlainTextFallback(rawJd);
     const mustHaveSkills = anonymous
       ? redactClientNameFromText(String(job?.mustHaveSkills || job?.must_have_skills || "").trim(), clientName)
       : String(job?.mustHaveSkills || job?.must_have_skills || "").trim();
@@ -22841,13 +22860,13 @@ function PortalApp({ token, onLogout }) {
       workMode ? { label: "Work mode", value: workMode } : null,
       aboutCompany ? { label: "About company", value: aboutCompany } : null,
       mustHaveSkills ? { label: "Must have skills", value: mustHaveSkills } : null,
-      jdText ? { label: "Job description", value: jdText } : null,
+      jdHtml ? { label: "Job description", html: jdHtml } : (jdText ? { label: "Job description", value: jdText } : null),
       recruiterNotes ? { label: "Notes", value: recruiterNotes } : null,
       applyLink ? { label: "Apply here", value: applyLink } : null
     ].filter(Boolean);
     const htmlBody = blocks.map((item) => `
       <h2>${escapeHtml(item.label)}</h2>
-      <div class="block">${escapeHtml(item.value).replace(/\n/g, "<br/>")}</div>
+      <div class="block${item.html ? " jd-rich-content" : ""}">${item.html || escapeHtml(item.value).replace(/\n/g, "<br/>")}</div>
     `.trim()).join("\n");
     return `
       <!doctype html>
@@ -22861,6 +22880,10 @@ function PortalApp({ token, onLogout }) {
             h2 { font-size: 12px; margin: 16px 0 6px; color: #374151; letter-spacing: .02em; text-transform: uppercase; }
             .muted { color: #6b7280; font-size: 12px; margin-bottom: 14px; }
             .block { font-size: 13.5px; white-space: normal; }
+            .jd-rich-content p { margin: 0 0 12px; }
+            .jd-rich-content ul, .jd-rich-content ol { margin: 8px 0 14px; padding-left: 22px; }
+            .jd-rich-content li { margin: 0 0 6px; }
+            .jd-rich-content h1, .jd-rich-content h2, .jd-rich-content h3, .jd-rich-content h4 { color: #111827; font-size: 14px; margin: 16px 0 8px; text-transform: none; letter-spacing: normal; }
             hr { border: 0; border-top: 1px solid #e5e7eb; margin: 14px 0; }
             a { color: #2563eb; text-decoration: none; }
           </style>
@@ -23315,7 +23338,14 @@ function PortalApp({ token, onLogout }) {
     }
     const sentCampaign = await api(`/company/marketing/campaigns/${encodeURIComponent(selectedCampaignId)}/send-brevo`, token, "POST", {});
     const recipientCount = Number(sentCampaign?.recipientCount || 0);
-    setStatus("workspace", `Brevo campaign created and sent to ${recipientCount} recipients. You can now track it in Brevo Marketing Campaigns.`, "ok");
+    const isTransactionalJdSend = String(sentCampaign?.provider || "").trim() === "brevo_transactional";
+    setStatus(
+      "workspace",
+      isTransactionalJdSend
+        ? `JD email with Word attachment sent to ${recipientCount} recipients. Track delivery in RecruitDesk or Brevo Transactional logs.`
+        : `Brevo campaign created and sent to ${recipientCount} recipients. You can now track it in Brevo Marketing Campaigns.`,
+      "ok"
+    );
     setDbCampaignAttachModal(createEmptyDbCampaignAttachModal());
   }
 
