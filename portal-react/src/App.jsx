@@ -22984,17 +22984,7 @@ function PortalApp({ token, onLogout }) {
     };
   }
 
-  async function switchDbCampaignModalToJdMode() {
-    let latestSettings = copySettings;
-    try {
-      const sharedSettings = await api("/company/shared-export-presets", token);
-      if (sharedSettings && typeof sharedSettings === "object") {
-        latestSettings = migrateCopySettings({ ...copySettings, ...sharedSettings });
-        setCopySettings((current) => migrateCopySettings({ ...current, ...sharedSettings }));
-      }
-    } catch {
-      // Keep the currently loaded company defaults if the refresh is unavailable.
-    }
+  function switchDbCampaignModalToJdMode() {
     setDbCampaignAttachModal((current) => {
       const jdDraft = buildDbCampaignModalJdDraftSync(
         current?.jdJobId || "",
@@ -23002,8 +22992,7 @@ function PortalApp({ token, onLogout }) {
         current?.jdShareMode || "normal",
         getDbCampaignSenderContext(current?.senderUserId || ""),
         current?.attachJdFile !== false,
-        current?.jdOutreachMode || "initial",
-        latestSettings
+        current?.jdOutreachMode || "initial"
       );
       return {
         ...current,
@@ -23016,6 +23005,12 @@ function PortalApp({ token, onLogout }) {
         ...(jdDraft || {})
       };
     });
+    void api("/company/shared-export-presets", token)
+      .then((sharedSettings) => {
+        if (!sharedSettings || typeof sharedSettings !== "object") return;
+        setCopySettings((current) => migrateCopySettings({ ...current, ...sharedSettings }));
+      })
+      .catch(() => null);
   }
 
   async function enhanceDbCampaignModalJdLink(jobId = "") {
