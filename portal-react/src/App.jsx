@@ -9263,11 +9263,13 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
     const pastedRows = String(campaignContactsPaste || "").trim();
     if (!pastedRows) throw new Error("Paste contact rows first.");
     const pastedLines = pastedRows.split(/\r?\n/);
-    const firstLine = String(pastedLines[0] || "").trim().toLowerCase().replace(/\s+/g, "");
+    const usesExcelTabs = pastedRows.includes("\t");
+    const firstLine = String(pastedLines[0] || "").trim().toLowerCase().replace(/\t/g, ",").replace(/\s+/g, "");
     const expectedHeader = CAMPAIGN_CONTACT_CSV_HEADER.toLowerCase().replace(/\s+/g, "");
     const contactRows = firstLine === expectedHeader ? pastedLines.slice(1).join("\n").trim() : pastedRows;
     if (!contactRows) throw new Error("Paste at least one contact row below the fixed header.");
-    const csv = `${CAMPAIGN_CONTACT_CSV_HEADER}\n${contactRows}`;
+    const header = usesExcelTabs ? CAMPAIGN_CONTACT_CSV_HEADER.replace(/,/g, "\t") : CAMPAIGN_CONTACT_CSV_HEADER;
+    const csv = `${header}\n${contactRows}`;
     const preview = await api("/company/marketing/prospects/import", token, "POST", { csv, mode: "preview", defaultCategory: campaignContactsDefaultCategory });
     const total = Number(preview?.totalRows || 0);
     const valid = Number(preview?.validRows || 0);
@@ -10260,18 +10262,22 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
             <div className="campaign-header-chips">
               {['name', 'email', 'company', 'designation', 'category'].map((field) => <code key={`campaign-column-${field}`}>{field}</code>)}
               <button className="ghost-btn" type="button" onClick={downloadCampaignContactExcelTemplate}>Download Excel template</button>
+              <button type="button" onClick={() => {
+                setCampaignCsvImportMode(activeCampaign ? "attach" : "library");
+                campaignCsvFileInputRef.current?.click();
+              }} disabled={saving}>Upload Excel / CSV</button>
             </div>
           </div>
           <div className="campaign-paste-card">
             <div className="campaign-paste-heading">
-              <div><div className="campaign-summary-title">{activeCampaign ? "Or paste contacts" : "Or paste contacts into the library"}</div><p className="muted">Header is fixed below. Paste only contact rows—one contact per line.</p></div>
+              <div><div className="campaign-summary-title">{activeCampaign ? "Or paste contacts" : "Or paste contacts into the library"}</div><p className="muted">Copy rows directly from Excel or paste CSV. Excel tabs and CSV commas are detected automatically.</p></div>
             </div>
             <div className="campaign-fixed-header" aria-label="Fixed contact column headers">{CAMPAIGN_CONTACT_CSV_HEADER}</div>
             <textarea
               value={campaignContactsPaste}
               onChange={(e) => setCampaignContactsPaste(e.target.value)}
               rows={7}
-              placeholder={"Priya Shah,priya@acme.com,Acme Pvt Ltd,HR Director,GCC HR\nRahul Mehta,rahul@globex.com,Globex,Founder,GCC HR"}
+              placeholder={"Copy rows directly from Excel, or paste CSV rows here.\nPriya Shah,priya@acme.com,Acme Pvt Ltd,HR Director,GCC HR"}
               disabled={saving}
               style={{ marginTop: 8, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" }}
             />

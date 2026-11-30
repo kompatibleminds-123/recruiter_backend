@@ -6326,6 +6326,7 @@ function parseMarketingCsv(content = "") {
   if (!raw) return [];
   const lines = raw.split(/\r?\n/).filter((line) => String(line || "").trim());
   if (!lines.length) return [];
+  const delimiter = String(lines[0] || "").includes("\t") ? "\t" : ",";
   function parseCsvRow(line = "") {
     const out = [];
     let current = "";
@@ -6342,7 +6343,7 @@ function parseMarketingCsv(content = "") {
         }
         continue;
       }
-      if (ch === "," && !inQuotes) {
+      if (ch === delimiter && !inQuotes) {
         out.push(current);
         current = "";
         continue;
