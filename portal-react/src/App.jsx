@@ -10459,6 +10459,7 @@ function PortalApp({ token, onLogout }) {
     mode: "new",
     contentSource: "template",
     jdShareMode: "normal",
+    jdOutreachMode: "initial",
     attachJdFile: true,
     templates: [],
     selectedTemplateId: "",
@@ -22541,7 +22542,7 @@ function PortalApp({ token, onLogout }) {
           jobId: String(dbCampaignAttachModal?.jdJobId || "").trim(),
           jdShareMode: String(dbCampaignAttachModal?.jdShareMode || "normal").trim(),
           introText: fillJdEmailTemplate(
-            String(copySettings.bulkJdMailIntroTemplate || DEFAULT_COPY_SETTINGS.bulkJdMailIntroTemplate || "").trim(),
+            getBulkJdOutreachDefinition(dbCampaignAttachModal?.jdOutreachMode).introTemplate,
             {
               candidateName: "{{name}}",
               recruiterName: String(getDbCampaignSenderContext(dbCampaignAttachModal?.senderUserId || "")?.name || "Recruiter").trim(),
@@ -22870,7 +22871,36 @@ function PortalApp({ token, onLogout }) {
     }
   }
 
-  function buildDbCampaignModalJdDraftSync(jobId = "", applyLinkOverride = "", jdShareMode = "normal", senderOverride = null, attachJdFile = true) {
+  function getBulkJdOutreachDefinition(value = "initial") {
+    const mode = String(value || "initial").trim().toLowerCase();
+    if (mode === "not_received") {
+      return {
+        mode,
+        label: "Not received follow-up",
+        campaignSuffix: "not received follow-up",
+        subjectTemplate: "Follow-up: Job Description - {Role}",
+        introTemplate: "Hi {Candidate},\n\nJust following up in case you did not receive the Job Description for the {Role} role shared earlier.\n\nPlease review it and reply to this email if you would like to take the conversation forward.\n\nRegards,\n{Recruiter}"
+      };
+    }
+    if (mode === "reapproach") {
+      return {
+        mode,
+        label: "Reapproach",
+        campaignSuffix: "reapproach",
+        subjectTemplate: "Opportunity: {Role}",
+        introTemplate: "Hi {Candidate},\n\nWe are reconnecting regarding an opportunity for the {Role} role. Based on your background, we believe it may be relevant to you.\n\nPlease review the Job Description below and reply if you would be open to a brief discussion.\n\nRegards,\n{Recruiter}"
+      };
+    }
+    return {
+      mode: "initial",
+      label: "Initial JD share",
+      campaignSuffix: "bulk mail",
+      subjectTemplate: String(copySettings.bulkJdMailSubjectTemplate || DEFAULT_COPY_SETTINGS.bulkJdMailSubjectTemplate || "Job Description - {Role}").trim(),
+      introTemplate: String(copySettings.bulkJdMailIntroTemplate || DEFAULT_COPY_SETTINGS.bulkJdMailIntroTemplate || "").trim()
+    };
+  }
+
+  function buildDbCampaignModalJdDraftSync(jobId = "", applyLinkOverride = "", jdShareMode = "normal", senderOverride = null, attachJdFile = true, jdOutreachMode = "initial") {
     const resolvedJobId = String(jobId || "").trim();
     if (!resolvedJobId) return null;
     const job = (Array.isArray(state.jobs) ? state.jobs : []).find((item) => String(item?.id || "").trim() === resolvedJobId) || null;
@@ -22894,8 +22924,9 @@ function PortalApp({ token, onLogout }) {
         || String(job?.title || "Job Description").trim()
       )
       : String(job?.title || "Job Description").trim();
-    const subjectTpl = String(copySettings.bulkJdMailSubjectTemplate || DEFAULT_COPY_SETTINGS.bulkJdMailSubjectTemplate || "Job Description - {Role}").trim();
-    const introTpl = String(copySettings.bulkJdMailIntroTemplate || DEFAULT_COPY_SETTINGS.bulkJdMailIntroTemplate || "").trim();
+    const outreach = getBulkJdOutreachDefinition(jdOutreachMode);
+    const subjectTpl = outreach.subjectTemplate;
+    const introTpl = outreach.introTemplate;
     const subject = fillJdEmailTemplate(subjectTpl, {
       candidateName: "{{name}}",
       recruiterName,
@@ -22919,13 +22950,14 @@ function PortalApp({ token, onLogout }) {
       senderName: recruiterName
     });
     return {
-      campaignName: `${roleLabel} bulk mail`,
+      campaignName: `${roleLabel} ${outreach.campaignSuffix}`,
       templateName: roleLabel,
-      templateTag: isAnonymousMode ? "Anonymous JD" : clientName,
+      templateTag: `${isAnonymousMode ? "Anonymous JD" : (clientName || "JD share")} · ${outreach.label}`,
       templateSubject: subject || `Job Description - ${roleLabel}`,
       templateBodyText: bodyText,
       jdJobId: resolvedJobId,
       jdShareMode: isAnonymousMode ? "anonymous" : "normal",
+      jdOutreachMode: outreach.mode,
       attachJdFile: attachJdFile !== false
     };
   }
@@ -22945,7 +22977,8 @@ function PortalApp({ token, onLogout }) {
         signedLink,
         "normal",
         getDbCampaignSenderContext(dbCampaignAttachModal?.senderUserId || ""),
-        dbCampaignAttachModal?.attachJdFile !== false
+        dbCampaignAttachModal?.attachJdFile !== false,
+        dbCampaignAttachModal?.jdOutreachMode || "initial"
       );
       if (!draft) return;
       setDbCampaignAttachModal((current) => {
@@ -29776,6 +29809,7 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                   const nextValue = e.target.value;
                   setCandidateFilters((c) => ({ ...c, q: nextValue }));
                   setCandidateFiltersApplied((c) => ({ ...c, q: nextValue }));
+                  setBulkAssignCandidateIds([]);
                 }} /></label>
               </div>
               <div className="form-grid three-col captured-view-row">
@@ -29785,6 +29819,7 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                     const nextValue = e.target.value;
                     setCandidateFilters((current) => ({ ...current, view: nextValue }));
                     setCandidateFiltersApplied((current) => ({ ...current, view: nextValue }));
+                    setBulkAssignCandidateIds([]);
                   }}>
                     <option value="all">All captured</option>
                     <option value="added_by_me">Added by me</option>
@@ -29817,6 +29852,7 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                 <button
                   onClick={() => {
                     setCapturedPage(1);
+                    setBulkAssignCandidateIds([]);
                     setCandidateFiltersApplied({
                       ...candidateFilters,
                       clients: [...(candidateFilters.clients || [])],
@@ -29847,6 +29883,7 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                       activeStates: []
                     };
                     setCapturedPage(1);
+                    setBulkAssignCandidateIds([]);
                     setCandidateFilters(reset);
                     setCandidateFiltersApplied(reset);
                   }}
@@ -29880,6 +29917,9 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                       ) : null}
                       {bulkAssignCandidateIds.length ? (
                         <>
+                          <button className="ghost-btn" onClick={() => setBulkAssignCandidateIds([])}>
+                            Clear selection ({bulkAssignCandidateIds.length})
+                          </button>
                           <button onClick={() => void attachSelectedCapturedCandidatesToCampaign()}>
                             {`Email selected (${bulkAssignCandidateIds.length})`}
                           </button>
@@ -32358,8 +32398,13 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                             <div className="muted" style={{ marginTop: 6 }}>{`Tag: ${selectedSavedBulkMailTemplate.tag || "-"} | Updated: ${selectedSavedBulkMailTemplate.updatedAt ? new Date(selectedSavedBulkMailTemplate.updatedAt).toLocaleString() : "-"}`}</div>
                             <div style={{ marginTop: 10 }}><strong>Subject:</strong> {String(selectedSavedBulkMailTemplate.subject || "").trim() || "-"}</div>
                             <div style={{ marginTop: 10 }}>
-                              <strong>Body:</strong>
-                              <div className="input-like" style={{ marginTop: 6, minHeight: 120, whiteSpace: "pre-wrap" }}>{String(selectedSavedBulkMailTemplate.bodyText || "").trim() || "-"}</div>
+                              <strong>Email preview:</strong>
+                              <iframe
+                                title="Saved bulk email template preview"
+                                sandbox=""
+                                srcDoc={String(selectedSavedBulkMailTemplate.bodyText || "").trim() || "<p>No email body saved.</p>"}
+                                style={{ display: "block", width: "100%", minHeight: 360, marginTop: 8, border: "1px solid #d7e1ec", borderRadius: 12, background: "#fff" }}
+                              />
                             </div>
                           </div>
                         ) : null}
@@ -34014,6 +34059,7 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                       templateBodyText: String(copySettings.bulkMailBodyTemplate || DEFAULT_COPY_SETTINGS.bulkMailBodyTemplate || "").trim(),
                       jdJobId: "",
                       jdShareMode: "normal",
+                      jdOutreachMode: "initial",
                       senderUserId: String(marketingSenderOptions?.[0]?.id || current.senderUserId || ""),
                       sendMode: "staggered",
                       sendGapMinutes: "2",
@@ -34062,7 +34108,8 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                         "",
                         current?.jdShareMode || "normal",
                         getDbCampaignSenderContext(current?.senderUserId || ""),
-                        current?.attachJdFile !== false
+                        current?.attachJdFile !== false,
+                        current?.jdOutreachMode || "initial"
                       );
                       return {
                         ...current,
@@ -34120,7 +34167,8 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                           "",
                           nextMode,
                           getDbCampaignSenderContext(dbCampaignAttachModal?.senderUserId || ""),
-                          dbCampaignAttachModal?.attachJdFile !== false
+                          dbCampaignAttachModal?.attachJdFile !== false,
+                          dbCampaignAttachModal?.jdOutreachMode || "initial"
                         );
                         setDbCampaignAttachModal((current) => ({
                           ...current,
@@ -34155,7 +34203,8 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                           "",
                           nextMode,
                           getDbCampaignSenderContext(dbCampaignAttachModal?.senderUserId || ""),
-                          dbCampaignAttachModal?.attachJdFile !== false
+                          dbCampaignAttachModal?.attachJdFile !== false,
+                          dbCampaignAttachModal?.jdOutreachMode || "initial"
                         );
                         setDbCampaignAttachModal((current) => ({
                           ...current,
@@ -34169,6 +34218,33 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                     >
                       <option value="normal">Normal JD</option>
                       <option value="anonymous">Anonymous JD</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>JD outreach</span>
+                    <select
+                      value={dbCampaignAttachModal.jdOutreachMode || "initial"}
+                      onChange={(e) => {
+                        const nextOutreachMode = String(e.target.value || "initial").trim().toLowerCase();
+                        const draft = buildDbCampaignModalJdDraftSync(
+                          dbCampaignAttachModal?.jdJobId || "",
+                          "",
+                          dbCampaignAttachModal?.jdShareMode || "normal",
+                          getDbCampaignSenderContext(dbCampaignAttachModal?.senderUserId || ""),
+                          dbCampaignAttachModal?.attachJdFile !== false,
+                          nextOutreachMode
+                        );
+                        setDbCampaignAttachModal((current) => ({
+                          ...current,
+                          jdOutreachMode: nextOutreachMode,
+                          ...(draft || {})
+                        }));
+                      }}
+                      disabled={dbCampaignAttachModal.busy}
+                    >
+                      <option value="initial">Initial JD share</option>
+                      <option value="not_received">Not received follow-up</option>
+                      <option value="reapproach">Reapproach</option>
                     </select>
                   </label>
                   <label className="checkbox-row">
@@ -34214,7 +34290,8 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                       "",
                       current?.jdShareMode || "normal",
                       getDbCampaignSenderContext(nextSenderUserId),
-                      current?.attachJdFile !== false
+                      current?.attachJdFile !== false,
+                      current?.jdOutreachMode || "initial"
                     );
                     return {
                       ...current,
