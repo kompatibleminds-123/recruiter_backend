@@ -324,6 +324,10 @@ function FeatureLockedSection({ title = "Feature locked" }) {
   jdEmailIntroTemplate: "Hello {Candidate}.\nGreetings !!\n\nThis is {Recruiter} from {Company}.\nIt was good to interact with you.\n\nAs discussed, please find the Job description for the {Role}.\nPlease acknowledge or confirm so we can take your candidature ahead.",
   bulkJdMailSubjectTemplate: "Job Description - {Role}",
   bulkJdMailIntroTemplate: "Hello {Candidate}.\nGreetings !!\n\nThis is {Recruiter} from {Company}.\nIt was good to interact with you.\n\nAs discussed, please find the Job description for the {Role}.\nPlease acknowledge or confirm so we can take your candidature ahead.",
+  bulkJdNotReceivedSubjectTemplate: "Follow-up: Job Description - {Role}",
+  bulkJdNotReceivedIntroTemplate: "Hi {Candidate},\n\nJust following up in case you did not receive the Job Description for the {Role} role shared earlier.\n\nPlease review it and reply to this email if you would like to take the conversation forward.\n\nRegards,\n{Recruiter}",
+  bulkJdReapproachSubjectTemplate: "Opportunity: {Role}",
+  bulkJdReapproachIntroTemplate: "Hi {Candidate},\n\nWe are reconnecting regarding an opportunity for the {Role} role. Based on your background, we believe it may be relevant to you.\n\nPlease review the Job Description below and reply if you would be open to a brief discussion.\n\nRegards,\n{Recruiter}",
   interviewAiParsingEnabled: false,
   jobBoard: {
     slug: "",
@@ -468,6 +472,10 @@ function migrateCopySettings(settings = {}) {
   next.jdEmailIntroTemplate = normalizeTemplateFormatting(next.jdEmailIntroTemplate || DEFAULT_COPY_SETTINGS.jdEmailIntroTemplate || "");
   next.bulkJdMailSubjectTemplate = normalizeTemplateFormatting(next.bulkJdMailSubjectTemplate || DEFAULT_COPY_SETTINGS.bulkJdMailSubjectTemplate || "");
   next.bulkJdMailIntroTemplate = normalizeTemplateFormatting(next.bulkJdMailIntroTemplate || DEFAULT_COPY_SETTINGS.bulkJdMailIntroTemplate || "");
+  next.bulkJdNotReceivedSubjectTemplate = normalizeTemplateFormatting(next.bulkJdNotReceivedSubjectTemplate || DEFAULT_COPY_SETTINGS.bulkJdNotReceivedSubjectTemplate || "");
+  next.bulkJdNotReceivedIntroTemplate = normalizeTemplateFormatting(next.bulkJdNotReceivedIntroTemplate || DEFAULT_COPY_SETTINGS.bulkJdNotReceivedIntroTemplate || "");
+  next.bulkJdReapproachSubjectTemplate = normalizeTemplateFormatting(next.bulkJdReapproachSubjectTemplate || DEFAULT_COPY_SETTINGS.bulkJdReapproachSubjectTemplate || "");
+  next.bulkJdReapproachIntroTemplate = normalizeTemplateFormatting(next.bulkJdReapproachIntroTemplate || DEFAULT_COPY_SETTINGS.bulkJdReapproachIntroTemplate || "");
   next.clientShareSignatureLinkLabel = normalizeMojibakeSymbols(next.clientShareSignatureLinkLabel || "");
   next.clientShareSignatureLinkLabel2 = normalizeMojibakeSymbols(next.clientShareSignatureLinkLabel2 || "");
   const resumeFormatting = { ...(DEFAULT_COPY_SETTINGS.resumeFormatting || {}), ...(next.resumeFormatting || {}) };
@@ -22388,7 +22396,15 @@ function PortalApp({ token, onLogout }) {
     setSavedBulkMailTemplatesLoading(true);
     try {
       const templates = await preloadMarketingBulkMailTemplates({ force });
-      const safeTemplates = Array.isArray(templates) ? templates : [];
+      const safeTemplates = (Array.isArray(templates) ? templates : []).filter((template) => {
+        const body = String(template?.bodyText || "").toLowerCase();
+        const tag = String(template?.tag || "").toLowerCase();
+        const subject = String(template?.subject || "").toLowerCase();
+        const isJdShare = body.includes("recruitdesk_bulk_jd_runtime")
+          || /(^|\W)(anonymous\s+jd|jd\s+share)(\W|$)/i.test(tag)
+          || /^(job description|follow-up:\s*job description)/i.test(subject);
+        return !isJdShare;
+      });
       setSavedBulkMailTemplates(safeTemplates);
       setSelectedSavedBulkMailTemplateId((current) => {
         const currentHit = safeTemplates.find((item) => String(item?.id || "") === String(current || ""));
@@ -22878,8 +22894,8 @@ function PortalApp({ token, onLogout }) {
         mode,
         label: "Not received follow-up",
         campaignSuffix: "not received follow-up",
-        subjectTemplate: "Follow-up: Job Description - {Role}",
-        introTemplate: "Hi {Candidate},\n\nJust following up in case you did not receive the Job Description for the {Role} role shared earlier.\n\nPlease review it and reply to this email if you would like to take the conversation forward.\n\nRegards,\n{Recruiter}"
+        subjectTemplate: String(copySettings.bulkJdNotReceivedSubjectTemplate || DEFAULT_COPY_SETTINGS.bulkJdNotReceivedSubjectTemplate).trim(),
+        introTemplate: String(copySettings.bulkJdNotReceivedIntroTemplate || DEFAULT_COPY_SETTINGS.bulkJdNotReceivedIntroTemplate).trim()
       };
     }
     if (mode === "reapproach") {
@@ -22887,8 +22903,8 @@ function PortalApp({ token, onLogout }) {
         mode,
         label: "Reapproach",
         campaignSuffix: "reapproach",
-        subjectTemplate: "Opportunity: {Role}",
-        introTemplate: "Hi {Candidate},\n\nWe are reconnecting regarding an opportunity for the {Role} role. Based on your background, we believe it may be relevant to you.\n\nPlease review the Job Description below and reply if you would be open to a brief discussion.\n\nRegards,\n{Recruiter}"
+        subjectTemplate: String(copySettings.bulkJdReapproachSubjectTemplate || DEFAULT_COPY_SETTINGS.bulkJdReapproachSubjectTemplate).trim(),
+        introTemplate: String(copySettings.bulkJdReapproachIntroTemplate || DEFAULT_COPY_SETTINGS.bulkJdReapproachIntroTemplate).trim()
       };
     }
     return {
@@ -32280,6 +32296,21 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                       </div>
                       <div className="button-row"><button onClick={() => void saveCopySettingsWithMessage("Bulk JD mail template saved.")}>Save bulk JD mail template</button></div>
                     </div>
+                    <div className="item-card compact-card" style={{ marginTop: 12 }}>
+                      <div className="item-subtitle">Not Received Follow-up</div>
+                      <div className="form-grid" style={{ marginTop: 10 }}>
+                        <label className="full"><span>Subject template</span><input value={copySettings.bulkJdNotReceivedSubjectTemplate || DEFAULT_COPY_SETTINGS.bulkJdNotReceivedSubjectTemplate} onChange={(e) => setCopySettings((current) => ({ ...current, bulkJdNotReceivedSubjectTemplate: e.target.value }))} /></label>
+                        <label className="full"><span>Body template</span><textarea rows={7} value={copySettings.bulkJdNotReceivedIntroTemplate || DEFAULT_COPY_SETTINGS.bulkJdNotReceivedIntroTemplate} onChange={(e) => setCopySettings((current) => ({ ...current, bulkJdNotReceivedIntroTemplate: e.target.value }))} /></label>
+                      </div>
+                    </div>
+                    <div className="item-card compact-card" style={{ marginTop: 12 }}>
+                      <div className="item-subtitle">Reapproach</div>
+                      <div className="form-grid" style={{ marginTop: 10 }}>
+                        <label className="full"><span>Subject template</span><input value={copySettings.bulkJdReapproachSubjectTemplate || DEFAULT_COPY_SETTINGS.bulkJdReapproachSubjectTemplate} onChange={(e) => setCopySettings((current) => ({ ...current, bulkJdReapproachSubjectTemplate: e.target.value }))} /></label>
+                        <label className="full"><span>Body template</span><textarea rows={7} value={copySettings.bulkJdReapproachIntroTemplate || DEFAULT_COPY_SETTINGS.bulkJdReapproachIntroTemplate} onChange={(e) => setCopySettings((current) => ({ ...current, bulkJdReapproachIntroTemplate: e.target.value }))} /></label>
+                      </div>
+                    </div>
+                    <div className="button-row"><button onClick={() => void saveCopySettingsWithMessage("Bulk JD templates saved.")}>Save all Bulk JD templates</button></div>
                     <div className="item-card compact-card" style={{ marginTop: 12 }}>
                       <div className="item-subtitle">Bulk Default Mail Template</div>
                       <div className="form-grid" style={{ marginTop: 10 }}>

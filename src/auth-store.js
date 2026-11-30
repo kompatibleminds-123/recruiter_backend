@@ -1197,6 +1197,10 @@ function sanitizeSharedExportPresetSettings(raw) {
     jdEmailIntroTemplate: String(source.jdEmailIntroTemplate || source.jd_email_intro_template || "").replace(/\r\n/g, "\n"),
     bulkJdMailSubjectTemplate: String(source.bulkJdMailSubjectTemplate || source.bulk_jd_mail_subject_template || "").trim(),
     bulkJdMailIntroTemplate: String(source.bulkJdMailIntroTemplate || source.bulk_jd_mail_intro_template || "").replace(/\r\n/g, "\n"),
+    bulkJdNotReceivedSubjectTemplate: String(source.bulkJdNotReceivedSubjectTemplate || source.bulk_jd_not_received_subject_template || "").trim(),
+    bulkJdNotReceivedIntroTemplate: String(source.bulkJdNotReceivedIntroTemplate || source.bulk_jd_not_received_intro_template || "").replace(/\r\n/g, "\n"),
+    bulkJdReapproachSubjectTemplate: String(source.bulkJdReapproachSubjectTemplate || source.bulk_jd_reapproach_subject_template || "").trim(),
+    bulkJdReapproachIntroTemplate: String(source.bulkJdReapproachIntroTemplate || source.bulk_jd_reapproach_intro_template || "").replace(/\r\n/g, "\n"),
     customExportPresets: rawCustomPresets
       .map((item, index) => ({
         id: String(item?.id || `custom_preset_${index + 1}`).trim(),
