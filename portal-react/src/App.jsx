@@ -8650,6 +8650,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
   const [csvFileName, setCsvFileName] = useState("");
   const [campaignContactsPaste, setCampaignContactsPaste] = useState("");
   const [campaignContactsDefaultCategory, setCampaignContactsDefaultCategory] = useState("");
+  const [duplicateContactAction, setDuplicateContactAction] = useState("skip");
   const [campaignCsvImportMode, setCampaignCsvImportMode] = useState("attach");
   const [savedContactsCategory, setSavedContactsCategory] = useState("");
   const [prospectSearch, setProspectSearch] = useState("");
@@ -9156,7 +9157,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
     await api("/company/marketing/prospects/import", token, "POST", {
       ...payload,
       mode: "commit",
-      importAction: includeExistingForCampaign ? "new_and_use_existing" : "new_only",
+      importAction: duplicateContactAction === "add_category" ? "append_categories" : (duplicateContactAction === "replace_category" ? "replace_categories" : "new_only"),
       includeExistingForCampaign,
       campaignId: attachToCampaign ? selectedCampaignId : ""
     });
@@ -9235,16 +9236,17 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
     const result = await api("/company/marketing/prospects/import", token, "POST", {
       ...payload,
       mode: "commit",
-      importAction: includeExistingForCampaign ? "new_and_use_existing" : "new_only",
+      importAction: duplicateContactAction === "add_category" ? "append_categories" : (duplicateContactAction === "replace_category" ? "replace_categories" : "new_only"),
       includeExistingForCampaign,
       campaignId: attachToCampaign ? selectedCampaignId : "",
       defaultCategory: campaignContactsDefaultCategory
     });
     const inserted = Number(result?.inserted || 0);
     const linked = Number(result?.campaignLinked || 0);
+    const categoriesUpdated = Number(result?.updatedCategories || 0);
     setOk(attachToCampaign
-      ? `Campaign import done. New inserted: ${inserted}. Campaign linked: ${linked}.`
-      : `Contacts saved to the library. New inserted: ${inserted}.`);
+      ? `Campaign import done. New inserted: ${inserted}. Existing categories updated: ${categoriesUpdated}. Campaign linked: ${linked}.`
+      : `Contacts saved to the library. New inserted: ${inserted}. Existing categories updated: ${categoriesUpdated}.`);
     await refreshLight(attachToCampaign ? "campaigns" : "prospects");
   }
 
@@ -9273,15 +9275,15 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
     const result = await api("/company/marketing/prospects/import", token, "POST", {
       csv,
       mode: "commit",
-      importAction: includeExistingForCampaign ? "new_and_use_existing" : "new_only",
+      importAction: duplicateContactAction === "add_category" ? "append_categories" : (duplicateContactAction === "replace_category" ? "replace_categories" : "new_only"),
       includeExistingForCampaign,
       campaignId: attachToCampaign ? selectedCampaignId : "",
       defaultCategory: campaignContactsDefaultCategory
     });
     setCampaignContactsPaste("");
     setOk(attachToCampaign
-      ? `Contacts added to this campaign: ${Number(result?.campaignLinked || 0)} linked.`
-      : `Contacts saved to the library: ${Number(result?.inserted || 0)} new contact(s).`);
+      ? `Contacts added to this campaign: ${Number(result?.campaignLinked || 0)} linked. Existing categories updated: ${Number(result?.updatedCategories || 0)}.`
+      : `Contacts saved to the library: ${Number(result?.inserted || 0)} new contact(s). Existing categories updated: ${Number(result?.updatedCategories || 0)}.`);
     await refreshLight(attachToCampaign ? "campaigns" : "prospects");
   }
 
@@ -9728,6 +9730,15 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
             {suggestedProspectCategories.map((category) => <option key={`library-import-category-${category}`} value={category} />)}
           </datalist>
         </label>
+        <label className="campaign-contact-category" style={{ marginTop: 12 }}>
+          <span>If an uploaded email already exists</span>
+          <select value={duplicateContactAction} onChange={(e) => setDuplicateContactAction(e.target.value)} disabled={saving}>
+            <option value="skip">Keep existing contact and categories</option>
+            <option value="add_category">Add uploaded category to existing categories</option>
+            <option value="replace_category">Replace existing categories with uploaded category</option>
+          </select>
+          <small>For add or replace, provide a category in the file or in the field above.</small>
+        </label>
         <div className="campaign-paste-card" style={{ marginTop: 12 }}>
           <div className="campaign-paste-heading">
             <div><div className="campaign-summary-title">Or paste contacts into the library</div><p className="muted">Header is fixed below. Paste only contact rows—one contact per line.</p></div>
@@ -10156,6 +10167,15 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
             <datalist id="marketing-import-categories">
               {suggestedProspectCategories.map((category) => <option key={`import-category-${category}`} value={category} />)}
             </datalist>
+          </label>
+          <label className="campaign-contact-category">
+            <span>If an uploaded email already exists</span>
+            <select value={duplicateContactAction} onChange={(e) => setDuplicateContactAction(e.target.value)} disabled={saving}>
+              <option value="skip">Keep existing contact and categories</option>
+              <option value="add_category">Add uploaded category to existing categories</option>
+              <option value="replace_category">Replace existing categories with uploaded category</option>
+            </select>
+            <small>For add or replace, provide a category in the file or in the field above.</small>
           </label>
           </>
         ) : null}

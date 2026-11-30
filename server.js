@@ -18185,6 +18185,7 @@ const server = http.createServer(async (req, res) => {
       const fileData = String(body.fileData || "").trim();
       const mode = String(body.mode || "commit").trim().toLowerCase();
       const importAction = String(body.importAction || "new_only").trim().toLowerCase();
+      const updateDuplicateCategories = importAction === "append_categories" || importAction === "replace_categories";
       const campaignId = String(body.campaignId || "").trim();
       const defaultCategory = String(body.defaultCategory || "").trim();
       const includeExistingForCampaign = Boolean(body.includeExistingForCampaign) || importAction === "new_and_use_existing";
@@ -18281,7 +18282,7 @@ const server = http.createServer(async (req, res) => {
           const inClause = emailChunk.map((email) => `"${String(email || "").replace(/"/g, "")}"`).join(",");
           const existingRows = await supabaseTableFetch(
             "marketing_prospects",
-            `?select=id,name,email&company_id=eq.${companyId}&email=in.(${inClause})&limit=${emailChunk.length}`
+            `?select=id,name,email,category,categories&company_id=eq.${companyId}&email=in.(${inClause})&limit=${emailChunk.length}`
           ).catch(() => []);
           (Array.isArray(existingRows) ? existingRows : []).forEach((row) => {
             const existingEmail = String(row?.email || "").trim().toLowerCase();
@@ -18352,6 +18353,39 @@ const server = http.createServer(async (req, res) => {
         }
       }
       const inserted = insertedRows.length;
+      let updatedCategories = 0;
+      if (updateDuplicateCategories) {
+        const updates = dedupedRows
+          .filter((item) => existingEmailSet.has(String(item.email || "").toLowerCase()))
+          .map(async (item) => {
+            const email = String(item.email || "").toLowerCase();
+            const existing = existingByEmail.get(email);
+            const existingId = String(existing?.id || "").trim();
+            const uploadedCategories = normalizeMarketingCategories(item?.categories);
+            if (!existingId || !uploadedCategories.length) return false;
+            const currentCategories = normalizeMarketingCategories(existing?.categories).length
+              ? normalizeMarketingCategories(existing.categories)
+              : normalizeMarketingCategories(existing?.category);
+            const nextCategories = importAction === "replace_categories"
+              ? uploadedCategories
+              : normalizeMarketingCategories([...currentCategories, ...uploadedCategories]);
+            const nextPrimaryCategory = importAction === "replace_categories"
+              ? String(uploadedCategories[0] || "").trim()
+              : String(item?.category || existing?.category || nextCategories[0] || "").trim();
+            await supabaseTableFetch(
+              "marketing_prospects",
+              `?id=eq.${encodeURIComponent(existingId)}&company_id=eq.${encodeURIComponent(actor.companyId)}&select=id`,
+              {
+                method: "PATCH",
+                body: { category: nextPrimaryCategory, categories: nextCategories, updated_at: now },
+                prefer: "return=minimal"
+              }
+            );
+            return true;
+          });
+        const outcomes = await Promise.all(updates);
+        updatedCategories = outcomes.filter(Boolean).length;
+      }
       const updated = existingCount;
 
       let campaignLinked = 0;
@@ -18399,6 +18433,7 @@ const server = http.createServer(async (req, res) => {
           invalidRows,
           newCount,
           existingCount,
+          updatedCategories,
           campaignLinked,
           duplicateRowsCollapsed: Math.max(0, normalizedRows.length - dedupedRows.length),
           saved: insertedRows.length
