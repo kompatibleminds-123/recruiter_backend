@@ -22893,15 +22893,15 @@ function PortalApp({ token, onLogout }) {
     }
   }
 
-  function getBulkJdOutreachDefinition(value = "initial") {
+  function getBulkJdOutreachDefinition(value = "initial", settings = copySettings) {
     const mode = String(value || "initial").trim().toLowerCase();
     if (mode === "not_received") {
       return {
         mode,
         label: "Not received follow-up",
         campaignSuffix: "not received follow-up",
-        subjectTemplate: String(copySettings.bulkJdNotReceivedSubjectTemplate || DEFAULT_COPY_SETTINGS.bulkJdNotReceivedSubjectTemplate).trim(),
-        introTemplate: String(copySettings.bulkJdNotReceivedIntroTemplate || DEFAULT_COPY_SETTINGS.bulkJdNotReceivedIntroTemplate).trim()
+        subjectTemplate: String(settings.bulkJdNotReceivedSubjectTemplate || DEFAULT_COPY_SETTINGS.bulkJdNotReceivedSubjectTemplate).trim(),
+        introTemplate: String(settings.bulkJdNotReceivedIntroTemplate || DEFAULT_COPY_SETTINGS.bulkJdNotReceivedIntroTemplate).trim()
       };
     }
     if (mode === "reapproach") {
@@ -22909,20 +22909,20 @@ function PortalApp({ token, onLogout }) {
         mode,
         label: "Reapproach",
         campaignSuffix: "reapproach",
-        subjectTemplate: String(copySettings.bulkJdReapproachSubjectTemplate || DEFAULT_COPY_SETTINGS.bulkJdReapproachSubjectTemplate).trim(),
-        introTemplate: String(copySettings.bulkJdReapproachIntroTemplate || DEFAULT_COPY_SETTINGS.bulkJdReapproachIntroTemplate).trim()
+        subjectTemplate: String(settings.bulkJdReapproachSubjectTemplate || DEFAULT_COPY_SETTINGS.bulkJdReapproachSubjectTemplate).trim(),
+        introTemplate: String(settings.bulkJdReapproachIntroTemplate || DEFAULT_COPY_SETTINGS.bulkJdReapproachIntroTemplate).trim()
       };
     }
     return {
       mode: "initial",
       label: "Initial JD share",
       campaignSuffix: "bulk mail",
-      subjectTemplate: String(copySettings.bulkJdMailSubjectTemplate || DEFAULT_COPY_SETTINGS.bulkJdMailSubjectTemplate || "Job Description - {Role}").trim(),
-      introTemplate: String(copySettings.bulkJdMailIntroTemplate || DEFAULT_COPY_SETTINGS.bulkJdMailIntroTemplate || "").trim()
+      subjectTemplate: String(settings.bulkJdMailSubjectTemplate || DEFAULT_COPY_SETTINGS.bulkJdMailSubjectTemplate || "Job Description - {Role}").trim(),
+      introTemplate: String(settings.bulkJdMailIntroTemplate || DEFAULT_COPY_SETTINGS.bulkJdMailIntroTemplate || "").trim()
     };
   }
 
-  function buildDbCampaignModalJdDraftSync(jobId = "", applyLinkOverride = "", jdShareMode = "normal", senderOverride = null, attachJdFile = true, jdOutreachMode = "initial") {
+  function buildDbCampaignModalJdDraftSync(jobId = "", applyLinkOverride = "", jdShareMode = "normal", senderOverride = null, attachJdFile = true, jdOutreachMode = "initial", settings = copySettings) {
     const resolvedJobId = String(jobId || "").trim();
     if (!resolvedJobId) return null;
     const job = (Array.isArray(state.jobs) ? state.jobs : []).find((item) => String(item?.id || "").trim() === resolvedJobId) || null;
@@ -22946,7 +22946,7 @@ function PortalApp({ token, onLogout }) {
         || String(job?.title || "Job Description").trim()
       )
       : String(job?.title || "Job Description").trim();
-    const outreach = getBulkJdOutreachDefinition(jdOutreachMode);
+    const outreach = getBulkJdOutreachDefinition(jdOutreachMode, settings);
     const subjectTpl = outreach.subjectTemplate;
     const introTpl = outreach.introTemplate;
     const subject = fillJdEmailTemplate(subjectTpl, {
@@ -22982,6 +22982,40 @@ function PortalApp({ token, onLogout }) {
       jdOutreachMode: outreach.mode,
       attachJdFile: attachJdFile !== false
     };
+  }
+
+  async function switchDbCampaignModalToJdMode() {
+    let latestSettings = copySettings;
+    try {
+      const sharedSettings = await api("/company/shared-export-presets", token);
+      if (sharedSettings && typeof sharedSettings === "object") {
+        latestSettings = migrateCopySettings({ ...copySettings, ...sharedSettings });
+        setCopySettings((current) => migrateCopySettings({ ...current, ...sharedSettings }));
+      }
+    } catch {
+      // Keep the currently loaded company defaults if the refresh is unavailable.
+    }
+    setDbCampaignAttachModal((current) => {
+      const jdDraft = buildDbCampaignModalJdDraftSync(
+        current?.jdJobId || "",
+        "",
+        current?.jdShareMode || "normal",
+        getDbCampaignSenderContext(current?.senderUserId || ""),
+        current?.attachJdFile !== false,
+        current?.jdOutreachMode || "initial",
+        latestSettings
+      );
+      return {
+        ...current,
+        contentSource: "jd",
+        mode: "new",
+        selectedTemplateId: "",
+        savedTemplateId: "",
+        saveAsNew: false,
+        campaignId: "",
+        ...(jdDraft || {})
+      };
+    });
   }
 
   async function enhanceDbCampaignModalJdLink(jobId = "") {
@@ -34137,26 +34171,7 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                   <button
                     type="button"
                     className={dbCampaignAttachModal.contentSource === "jd" ? "" : "ghost-btn"}
-                    onClick={() => setDbCampaignAttachModal((current) => {
-                      const jdDraft = buildDbCampaignModalJdDraftSync(
-                        current?.jdJobId || "",
-                        "",
-                        current?.jdShareMode || "normal",
-                        getDbCampaignSenderContext(current?.senderUserId || ""),
-                        current?.attachJdFile !== false,
-                        current?.jdOutreachMode || "initial"
-                      );
-                      return {
-                        ...current,
-                        contentSource: "jd",
-                        mode: "new",
-                        selectedTemplateId: "",
-                        savedTemplateId: "",
-                        saveAsNew: false,
-                        campaignId: "",
-                        ...(jdDraft || {})
-                      };
-                    })}
+                    onClick={() => void switchDbCampaignModalToJdMode()}
                     disabled={modalActionLocked}
                   >
                     Send JD link
