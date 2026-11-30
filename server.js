@@ -17623,7 +17623,8 @@ const server = http.createServer(async (req, res) => {
   if (requestUrl.pathname.startsWith("/company/marketing")) {
     try {
       const actor = await requireSessionUser(getBearerToken(req));
-      if (!isMarketingOwnerEmail(actor?.email)) {
+      const isRecruiterSampleRequest = req.method === "POST" && requestUrl.pathname === "/company/marketing/test-email";
+      if (!isMarketingOwnerEmail(actor?.email) && !isRecruiterSampleRequest) {
         sendJson(res, 403, { ok: false, error: "Marketing module is restricted." });
         return;
       }
