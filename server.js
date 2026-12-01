@@ -1452,6 +1452,18 @@ function richHtmlToReadableText(value = "") {
   return text;
 }
 
+function redactClientNameFromText(value = "", clientName = "", replacement = "Confidential Client") {
+  const source = String(value || "");
+  const client = String(clientName || "").trim();
+  if (!source || !client) return source;
+  try {
+    const escaped = client.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return source.replace(new RegExp(escaped, "gi"), String(replacement || "Confidential Client"));
+  } catch {
+    return source;
+  }
+}
+
 function buildJobShareEmail({ job, introText = "", senderName = "", signatureHtml = "", signatureText = "", signatureLinks = [], applyLink = "" }) {
   const title = String(job?.title || "").trim();
   const client = String(job?.clientName || "").trim();
