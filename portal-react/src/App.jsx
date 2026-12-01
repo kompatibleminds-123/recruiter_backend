@@ -5867,9 +5867,9 @@ function getPublicJobsEmbedCode(copySettings, companyName, mode = "anonymous") {
   return `<iframe src="${url}" style="width:100%;height:${height}px;border:0;border-radius:12px;" loading="lazy"></iframe>`;
 }
 
-function getRecruiterApplyLink(jobId, recruiterId, sig) {
+function getRecruiterApplyLink(jobId, recruiterId, sig, { anonymous = false } = {}) {
   if (!jobId) return "";
-  const base = `${window.location.origin}/apply/${encodeURIComponent(jobId)}`;
+  const base = `${window.location.origin}/${anonymous ? "apply-public" : "apply"}/${encodeURIComponent(jobId)}`;
   const rid = String(recruiterId || "").trim();
   const token = String(sig || "").trim();
   if (!rid || !token) return base;
@@ -23179,21 +23179,32 @@ function PortalApp({ token, onLogout }) {
       .catch(() => null);
   }
 
-  async function enhanceDbCampaignModalJdLink(jobId = "") {
+  function getBulkJdJobsForSender(senderUserId = "") {
+    const selectedId = String(senderUserId || state.user?.id || "").trim();
+    if (!selectedId) return [];
+    return (Array.isArray(state.jobs) ? state.jobs : []).filter((job) => {
+      const ownerId = String(job?.ownerRecruiterId || job?.owner_recruiter_id || "").trim();
+      const assigned = Array.isArray(job?.assignedRecruiters) ? job.assignedRecruiters : [];
+      return ownerId === selectedId || assigned.some((item) => String(item?.id || "").trim() === selectedId);
+    });
+  }
+
+  async function enhanceDbCampaignModalJdLink(jobId = "", { senderUserId = "", jdShareMode = "normal" } = {}) {
     const resolvedJobId = String(jobId || "").trim();
     if (!resolvedJobId) return;
+    const selectedSenderId = String(senderUserId || dbCampaignAttachModal?.senderUserId || state.user?.id || "").trim();
+    const isAnonymousMode = String(jdShareMode || "normal").trim().toLowerCase() === "anonymous";
     try {
       const result = await api(`/company/jobs/${encodeURIComponent(resolvedJobId)}/apply-link-signatures`, token);
       const items = Array.isArray(result?.items) ? result.items : [];
-      const selfId = String(state.user?.id || "").trim();
-      const mine = items.find((item) => String(item?.recruiterId || "").trim() === selfId) || items[0] || null;
-      const signedLink = mine?.sig ? getRecruiterApplyLink(resolvedJobId, mine.recruiterId, mine.sig) : "";
+      const sender = items.find((item) => String(item?.recruiterId || "").trim() === selectedSenderId) || null;
+      const signedLink = sender?.sig ? getRecruiterApplyLink(resolvedJobId, sender.recruiterId, sender.sig, { anonymous: isAnonymousMode }) : "";
       if (!signedLink) return;
       const draft = buildDbCampaignModalJdDraftSync(
         resolvedJobId,
         signedLink,
-        "normal",
-        getDbCampaignSenderContext(dbCampaignAttachModal?.senderUserId || ""),
+        isAnonymousMode ? "anonymous" : "normal",
+        getDbCampaignSenderContext(selectedSenderId),
         dbCampaignAttachModal?.attachJdFile !== false,
         dbCampaignAttachModal?.jdOutreachMode || "initial"
       );
@@ -23202,6 +23213,8 @@ function PortalApp({ token, onLogout }) {
         if (!current?.open) return current;
         if (String(current?.contentSource || "") !== "jd") return current;
         if (String(current?.jdJobId || "") !== resolvedJobId) return current;
+        if (String(current?.senderUserId || "").trim() !== selectedSenderId) return current;
+        if ((String(current?.jdShareMode || "normal").trim().toLowerCase() === "anonymous") !== isAnonymousMode) return current;
         return {
           ...current,
           ...draft
@@ -30350,7 +30363,6 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                     : "";
                   return (
                     <article className="item-card compact-card captured-note-card" key={item.id}>
-                      {bulkAssignCandidateIds.length ? (
                       <label className="captured-top-select captured-top-select--card">
                         <input
                           type="checkbox"
@@ -30364,7 +30376,6 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                           }}
                         />
                       </label>
-                      ) : null}
                       <div className="captured-note-main">
                         <div className="captured-note-col captured-note-col--profile">
                           <div className="captured-note-title-row">
@@ -34464,13 +34475,16 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                           campaignId: "",
                           ...(draft || { jdJobId: nextJobId, jdShareMode: nextMode })
                         }));
-                        if (!nextJobId || nextMode !== "normal") return;
-                        void enhanceDbCampaignModalJdLink(nextJobId);
+                        if (!nextJobId) return;
+                        void enhanceDbCampaignModalJdLink(nextJobId, {
+                          senderUserId: String(dbCampaignAttachModal?.senderUserId || "").trim(),
+                          jdShareMode: nextMode
+                        });
                       }}
                       disabled={dbCampaignAttachModal.busy}
                     >
                       <option value="">Select JD / role</option>
-                      {(Array.isArray(state.jobs) ? state.jobs : []).map((job) => (
+                      {getBulkJdJobsForSender(dbCampaignAttachModal?.senderUserId || "").map((job) => (
                         <option key={`db-bulk-jd-${job.id}`} value={job.id}>{job.title || "Untitled job"}</option>
                       ))}
                     </select>
@@ -34495,8 +34509,11 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                           jdShareMode: nextMode,
                           ...(draft || {})
                         }));
-                        if (!nextJobId || nextMode !== "normal") return;
-                        void enhanceDbCampaignModalJdLink(nextJobId);
+                        if (!nextJobId) return;
+                        void enhanceDbCampaignModalJdLink(nextJobId, {
+                          senderUserId: String(dbCampaignAttachModal?.senderUserId || "").trim(),
+                          jdShareMode: nextMode
+                        });
                       }}
                       disabled={dbCampaignAttachModal.busy}
                     >
@@ -34564,13 +34581,17 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                 <span>Send from</span>
                 <select
                   value={dbCampaignAttachModal.senderUserId || String(marketingSenderOptions?.[0]?.id || "")}
-                  onChange={(e) => setDbCampaignAttachModal((current) => {
+                  onChange={(e) => {
                     const nextSenderUserId = e.target.value;
-                    if (String(current?.contentSource || "").trim() !== "jd") {
-                      return { ...current, senderUserId: nextSenderUserId };
-                    }
+                    const isJdMode = String(dbCampaignAttachModal?.contentSource || "").trim() === "jd";
+                    const nextMode = String(dbCampaignAttachModal?.jdShareMode || "normal").trim().toLowerCase() === "anonymous" ? "anonymous" : "normal";
+                    const nextJobs = getBulkJdJobsForSender(nextSenderUserId);
+                    const currentJobId = String(dbCampaignAttachModal?.jdJobId || "").trim();
+                    const nextJobId = nextJobs.some((job) => String(job?.id || "").trim() === currentJobId) ? currentJobId : "";
+                    setDbCampaignAttachModal((current) => {
+                    if (!isJdMode) return { ...current, senderUserId: nextSenderUserId };
                     const draft = buildDbCampaignModalJdDraftSync(
-                      current?.jdJobId || "",
+                      nextJobId,
                       "",
                       current?.jdShareMode || "normal",
                       getDbCampaignSenderContext(nextSenderUserId),
@@ -34580,9 +34601,19 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                     return {
                       ...current,
                       senderUserId: nextSenderUserId,
-                      ...(draft || {})
+                      ...(draft || {
+                        jdJobId: "",
+                        campaignName: "",
+                        templateName: "",
+                        templateSubject: "",
+                        templateBodyText: ""
+                      })
                     };
-                  })}
+                    });
+                    if (isJdMode && nextJobId) {
+                      void enhanceDbCampaignModalJdLink(nextJobId, { senderUserId: nextSenderUserId, jdShareMode: nextMode });
+                    }
+                  }}
                   disabled={dbCampaignAttachModal.busy}
                 >
                   {marketingSenderOptions.map((option) => (

@@ -4742,6 +4742,14 @@ function verifyRecruiterApplyLinkSignature({ companyId, jobId, recruiterId, secr
   }
 }
 
+function isRecruiterAssignedToJob(job = {}, recruiterId = "") {
+  const safeRecruiterId = String(recruiterId || "").trim();
+  if (!safeRecruiterId) return false;
+  if (String(job?.ownerRecruiterId || job?.owner_recruiter_id || "").trim() === safeRecruiterId) return true;
+  const assigned = Array.isArray(job?.assignedRecruiters) ? job.assignedRecruiters : [];
+  return assigned.some((item) => String(item?.id || "").trim() === safeRecruiterId);
+}
+
 async function resolveJobShareApplyLinkForActor(actor, job) {
   const applyBase = String(process.env.PUBLIC_PORTAL_BASE_URL || "https://recruit.kompatibleminds.com").trim().replace(/\/+$/, "");
   const jobId = String(job?.id || "").trim();
@@ -7117,6 +7125,18 @@ async function processMarketingWorkerTickForActor(actor, options = {}) {
     const templateAttachment = templateParsed.attachment;
     const runtimeMeta = runtimeParsed.metadata;
     if (!templateBody) continue;
+    if (runtimeMeta?.jobId) {
+      const jobs = await listCompanyJobs(String(actor?.companyId || "").trim(), String(senderActor?.id || "").trim()).catch(() => []);
+      const job = (Array.isArray(jobs) ? jobs : []).find((item) => String(item?.id || "").trim() === String(runtimeMeta.jobId || "").trim()) || null;
+      if (!job || !isRecruiterAssignedToJob(job, senderActor.id)) {
+        await supabaseTableFetch(
+          "marketing_campaigns",
+          `?id=eq.${encodeURIComponent(campaignId)}&company_id=eq.${companyId}&select=*`,
+          { method: "PATCH", body: { status: "paused", updated_at: toIsoNow() }, prefer: "return=minimal" }
+        ).catch(() => null);
+        continue;
+      }
+    }
     const queueRows = await supabaseTableFetch(
       "marketing_campaign_prospects",
       `?select=id,prospect_id,state,updated_at,last_sent_at&company_id=eq.${companyId}&campaign_id=eq.${encodeURIComponent(campaignId)}&state=eq.ready&order=updated_at.asc&limit=${batchPerCampaign}`
@@ -19315,6 +19335,13 @@ const server = http.createServer(async (req, res) => {
       const companyUsers = await listCompanyUsers(String(actor.companyId || "").trim()).catch(() => []);
       const senderUserId = String(campaign?.sender_user_id || actor.id || "").trim();
       const senderUser = (Array.isArray(companyUsers) ? companyUsers : []).find((item) => String(item?.id || "").trim() === senderUserId) || actor;
+      if (runtimeMeta?.jobId) {
+        const jobs = await listCompanyJobs(String(actor.companyId || "").trim(), senderUserId).catch(() => []);
+        const selectedJob = (Array.isArray(jobs) ? jobs : []).find((item) => String(item?.id || "").trim() === String(runtimeMeta.jobId || "").trim()) || null;
+        if (!selectedJob || !isRecruiterAssignedToJob(selectedJob, senderUserId)) {
+          throw new Error("The selected sender is not assigned to this JD. Choose a sender assigned to the JD.");
+        }
+      }
       const senderMailSettings = await getUserSmtpSettings({
         companyId: String(actor.companyId || "").trim(),
         userId: String(senderUser?.id || senderUserId || actor.id || "").trim()
