@@ -9003,7 +9003,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
   const candidateCampaigns = campaigns.filter((item) => /candidate|captured|recruiter[\s_-]*portal/i.test(String(item?.source || "")) || String(item?.audience_type || "").toLowerCase() === "candidate");
   const salesCampaigns = campaigns.filter((item) => !candidateCampaigns.some((candidateCampaign) => String(candidateCampaign?.id || "") === String(item?.id || "")));
   const filteredSalesCampaigns = filteredCampaigns.filter((item) => salesCampaigns.some((salesCampaign) => String(salesCampaign?.id || "") === String(item?.id || "")));
-  const candidateRecipientCount = candidateCampaigns.reduce((total, item) => total + Math.max(0, Number(item?.stats?.total || 0)), 0);
+  const candidateRecipientCount = candidateCampaigns.reduce((total, item) => total + Math.max(0, Number(item?.stats?.recipients || item?.stats?.total || 0)), 0);
   const candidateEmailSentCount = candidateCampaigns.reduce((total, item) => total + Math.max(0, Number(item?.stats?.sent || 0)), 0);
   const salesEmailSentCount = salesCampaigns.reduce((total, item) => total + Math.max(0, Number(item?.stats?.sent || 0)), 0);
   const isCandidateCampaignView = activeTab === "candidate-campaigns";
@@ -9466,6 +9466,34 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
     }
   }
 
+  async function manageCandidateCampaignQueue(item, action) {
+    const campaignId = String(item?.id || "").trim();
+    if (!campaignId) return;
+    const campaignName = String(item?.name || "this campaign").trim();
+    if (action === "cancel" && !window.confirm(`Cancel only the remaining unsent recipients in "${campaignName}"? Emails already sent will remain in the history.`)) return;
+    setSaving(true);
+    try {
+      const endpoint = action === "cancel"
+        ? `/company/marketing/campaigns/${encodeURIComponent(campaignId)}/cancel-remaining`
+        : action === "send"
+          ? `/company/marketing/campaigns/${encodeURIComponent(campaignId)}/send-brevo`
+          : action === "batch"
+            ? `/company/marketing/campaigns/${encodeURIComponent(campaignId)}/send-queued-batch`
+            : `/company/marketing/campaigns/${encodeURIComponent(campaignId)}/${action}`;
+      const result = await api(endpoint, token, "POST", {});
+      await refreshLight("candidate-campaigns");
+      if (action === "pause") setOk("Campaign queue paused. No remaining recipients will be sent.");
+      else if (action === "resume") setOk("Campaign queue resumed.");
+      else if (action === "send") setOk(`${Number(result?.recipientCount || 0)} queued recipient(s) sent now. Any remaining recipients stay queued.`);
+      else if (action === "batch") setOk(`${Number(result?.sent || 0)} JD email(s) sent in this safe batch. Click again later for the next batch if needed.`);
+      else setOk(`${Number(result?.cancelled || 0)} remaining recipient(s) cancelled. Sent emails were not changed.`);
+    } catch (error) {
+      setErr(error);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function attachSavedContactsByCategory() {
     if (!selectedCampaignId) throw new Error("Select a campaign first.");
     const category = String(savedContactsCategory || "").trim();
@@ -9621,7 +9649,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
           <p className="muted">Create candidate campaigns from Database Search or Captured Notes. This page keeps the history, source and delivery record in one place.</p>
           <div className="table-wrap">
             <table className="dashboard-table">
-              <thead><tr><th>Campaign</th><th>Source</th><th>Sender / replies to</th><th>Status</th><th>Recipients</th><th>Sent</th><th>Brevo campaign</th><th>Updated</th></tr></thead>
+              <thead><tr><th>Campaign</th><th>Source</th><th>Sender / replies to</th><th>Status</th><th>Recipients</th><th>Sent</th><th>Queued</th><th>Brevo campaign</th><th>Updated</th><th>Actions</th></tr></thead>
               <tbody>
                 {candidateCampaigns.map((item) => (
                   <tr key={String(item?.id || "")}>
@@ -9629,13 +9657,34 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
                     <td>{String(item?.source || "candidate_database").replace(/_/g, " ")}</td>
                     <td>{marketingSenderOptions.find((option) => String(option?.id || "") === String(item?.sender_user_id || ""))?.label || "-"}</td>
                     <td>{item?.status || "draft"}</td>
-                    <td>{Number(item?.stats?.total || 0)}</td>
+                    <td>{Number(item?.stats?.recipients || item?.stats?.total || 0)}</td>
                     <td>{Number(item?.stats?.sent || 0)}</td>
+                    <td>{Number(item?.stats?.queued || 0)}</td>
                     <td>{item?.brevo_campaign_id ? `#${item.brevo_campaign_id}` : "Not sent yet"}</td>
                     <td>{item?.updated_at ? new Date(item.updated_at).toLocaleString() : "-"}</td>
+                    <td>
+                      <div className="button-row tight">
+                        {String(item?.status || "").toLowerCase() === "active" ? (
+                          <button className="ghost-btn" type="button" disabled={saving} onClick={() => void manageCandidateCampaignQueue(item, "pause")}>Pause queue</button>
+                        ) : null}
+                        {String(item?.status || "").toLowerCase() === "paused" ? (
+                          <button className="ghost-btn" type="button" disabled={saving} onClick={() => void manageCandidateCampaignQueue(item, "resume")}>Resume queue</button>
+                        ) : null}
+                        {Number(item?.stats?.queued || 0) > 0 && ["active", "paused"].includes(String(item?.status || "").toLowerCase()) && /transactional/i.test(String(item?.provider || "")) ? (
+                          <button className="ghost-btn" type="button" disabled={saving || String(item?.status || "").toLowerCase() !== "active"} onClick={() => void manageCandidateCampaignQueue(item, "batch")}>Send next 50</button>
+                        ) : null}
+                        {Number(item?.stats?.queued || 0) > 0 && ["active", "paused"].includes(String(item?.status || "").toLowerCase()) && !/transactional/i.test(String(item?.provider || "")) ? (
+                          <button className="ghost-btn" type="button" disabled={saving} onClick={() => void manageCandidateCampaignQueue(item, "send")}>Send remaining now</button>
+                        ) : null}
+                        {Number(item?.stats?.queued || 0) > 0 && ["active", "paused"].includes(String(item?.status || "").toLowerCase()) ? (
+                          <button className="ghost-btn" type="button" disabled={saving} onClick={() => void manageCandidateCampaignQueue(item, "cancel")}>Cancel remaining</button>
+                        ) : null}
+                        {!Number(item?.stats?.queued || 0) ? "-" : null}
+                      </div>
+                    </td>
                   </tr>
                 ))}
-                {!candidateCampaigns.length ? <tr><td colSpan="8"><div className="empty-state compact-empty">No candidate campaigns yet. Select candidates from Database Search or Captured Notes, then choose Email selected.</div></td></tr> : null}
+                {!candidateCampaigns.length ? <tr><td colSpan="10"><div className="empty-state compact-empty">No candidate campaigns yet. Select candidates from Database Search or Captured Notes, then choose Email selected.</div></td></tr> : null}
               </tbody>
             </table>
           </div>
@@ -10755,6 +10804,7 @@ function PortalApp({ token, onLogout }) {
   const [candidateSearchResults, setCandidateSearchResults] = useState([]);
   const [candidatePage, setCandidatePage] = useState(1);
   const [candidatePageSize, setCandidatePageSize] = useState(10);
+  const [databaseBulkCandidateIds, setDatabaseBulkCandidateIds] = useState([]);
   const [databaseListItems, setDatabaseListItems] = useState([]);
   const [databaseListMeta, setDatabaseListMeta] = useState({ total: 0, page: 1, limit: 10, totalPages: 1 });
   const [databaseListLoading, setDatabaseListLoading] = useState(false);
@@ -16743,10 +16793,26 @@ function PortalApp({ token, onLogout }) {
       item?.location || "",
       item?.source ? `Source: ${item.source}` : ""
     ].filter(Boolean).join(" | ");
+    const candidateId = String(item?.id || "").trim();
+    const isBulkSelected = Boolean(candidateId && databaseBulkCandidateIds.includes(candidateId));
     return (
       <article className="item-card compact-card" key={stableItemKey}>
         <div className="item-card__top">
           <div>
+            {candidateId ? (
+              <label className="checkbox-row" style={{ marginBottom: 10 }}>
+                <input
+                  type="checkbox"
+                  checked={isBulkSelected}
+                  onChange={(event) => setDatabaseBulkCandidateIds((current) => (
+                    event.target.checked
+                      ? Array.from(new Set([...(current || []), candidateId]))
+                      : (current || []).filter((id) => id !== candidateId)
+                  ))}
+                />
+                <span>Select for bulk mail</span>
+              </label>
+            ) : null}
             <h3>{`${title} | ${role}`}</h3>
             <p className="muted">{metaLine}</p>
             <div className="candidate-snippet">{[
@@ -17065,6 +17131,28 @@ function PortalApp({ token, onLogout }) {
       ? databaseChipItems
       : (Array.isArray(candidateUniverse) ? candidateUniverse : [])
   ), [candidateHasSmartChipSelection, databaseChipItems, candidateUniverse]);
+  const databasePageCandidateIds = useMemo(() => Array.from(new Set(
+    (Array.isArray(databaseRenderedItems) ? databaseRenderedItems : [])
+      .map((item) => String(item?.id || "").trim())
+      .filter(Boolean)
+  )), [databaseRenderedItems]);
+  const databaseFilteredCandidateIds = useMemo(() => Array.from(new Set(
+    (Array.isArray(databaseExportSourceItems) ? databaseExportSourceItems : [])
+      .map((item) => String(item?.id || "").trim())
+      .filter(Boolean)
+  )), [databaseExportSourceItems]);
+  const databaseSelectionScope = useMemo(() => JSON.stringify({
+    structured: candidateStructuredFilters,
+    quick: candidateQuickFiltersApplied,
+    searchMode: candidateSearchMode,
+    searchQuery: candidateSearchQueryUsed,
+    chips: candidateQuickChipIds,
+    smartDateFrom: candidateSmartDateFrom,
+    smartDateTo: candidateSmartDateTo
+  }), [candidateStructuredFilters, candidateQuickFiltersApplied, candidateSearchMode, candidateSearchQueryUsed, candidateQuickChipIds, candidateSmartDateFrom, candidateSmartDateTo]);
+  useEffect(() => {
+    setDatabaseBulkCandidateIds([]);
+  }, [databaseSelectionScope]);
   const databaseDisplayLoading = candidateHasSmartChipSelection
     ? candidateSmartChipLoading
     : (candidateSearchBusy || (!workspaceDataReady && !databaseCandidatesHydratedRef.current));
@@ -22542,6 +22630,15 @@ function PortalApp({ token, onLogout }) {
     );
   }
 
+  async function attachSelectedDatabaseCandidatesToCampaign() {
+    const candidateIds = Array.from(new Set((databaseBulkCandidateIds || []).map((item) => String(item || "").trim()).filter(Boolean)));
+    if (!candidateIds.length) {
+      setStatus("workspace", "Select candidates first.", "error");
+      return;
+    }
+    return openDatabaseCampaignComposer(candidateIds, `Selected database candidates across ${totalCandidatePages} page${totalCandidatePages === 1 ? "" : "s"}`);
+  }
+
   async function attachSelectedCapturedCandidatesToCampaign() {
     return openDatabaseCampaignComposer(bulkAssignCandidateIds, "Selected Captured Notes candidates");
   }
@@ -23288,6 +23385,20 @@ function PortalApp({ token, onLogout }) {
   }
 
   async function confirmAttachCurrentDatabasePageToCampaign() {
+    const confirmationCandidateIds = Array.from(new Set(
+      (Array.isArray(dbCampaignAttachModal?.candidateIds) ? dbCampaignAttachModal.candidateIds : [])
+        .map((item) => String(item || "").trim())
+        .filter(Boolean)
+    ));
+    const confirmationCount = confirmationCandidateIds.length;
+    if (!confirmationCount) {
+      setStatus("workspace", "No candidates are selected for this campaign.", "error");
+      return;
+    }
+    const queueNotice = confirmationCount > 300
+      ? ` Brevo will schedule up to 300 today and automatically queue the remaining ${confirmationCount - 300} for later.`
+      : "";
+    if (!window.confirm(`You are about to send to ${confirmationCount} candidate${confirmationCount === 1 ? "" : "s"}.${queueNotice} Continue?`)) return;
     setDbCampaignAttachModal((current) => ({ ...current, busy: true, busyMode: "sending" }));
     const isJdMode = String(dbCampaignAttachModal?.contentSource || "").trim().toLowerCase() === "jd";
     const selectedTemplateId = String(
@@ -23338,10 +23449,17 @@ function PortalApp({ token, onLogout }) {
     }
     const sentCampaign = await api(`/company/marketing/campaigns/${encodeURIComponent(selectedCampaignId)}/send-brevo`, token, "POST", {});
     const recipientCount = Number(sentCampaign?.recipientCount || 0);
+    const totalRecipients = Number(sentCampaign?.totalRecipients || recipientCount);
+    const queuedCount = Number(sentCampaign?.queuedCount || 0);
+    const dailyCap = Number(sentCampaign?.dailyCap || 300);
+    const scheduledTodayCount = Number(sentCampaign?.scheduledTodayCount || recipientCount);
+    const backgroundQueue = Boolean(sentCampaign?.backgroundQueue);
     const isTransactionalJdSend = String(sentCampaign?.provider || "").trim() === "brevo_transactional";
     setStatus(
       "workspace",
-      isTransactionalJdSend
+      backgroundQueue
+        ? `${totalRecipients} recipients added to one campaign: ${scheduledTodayCount} fit within today's allowance${queuedCount ? ` and ${queuedCount} remain for later` : ""}. Daily limit: ${dailyCap}. ${isJdMode ? "Open Marketing > Candidate campaigns and click Send next 50 to send JD emails safely." : "Open Marketing > Candidate campaigns and click Send remaining now when you are ready."}`
+        : isTransactionalJdSend
         ? `JD email with Word attachment sent to ${recipientCount} recipients. Track delivery in RecruitDesk or Brevo Transactional logs.`
         : `Brevo campaign created and sent to ${recipientCount} recipients. You can now track it in Brevo Marketing Campaigns.`,
       "ok"
@@ -29435,11 +29553,31 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                       </button>
                       <button
                         className="ghost-btn"
+                        onClick={() => setDatabaseBulkCandidateIds((current) => Array.from(new Set([...(current || []), ...databasePageCandidateIds])))}
+                        disabled={!databasePageCandidateIds.length || databaseDisplayLoading}
+                      >
+                        {`Select page (${databasePageCandidateIds.length})`}
+                      </button>
+                      <button
+                        className="ghost-btn"
+                        onClick={() => setDatabaseBulkCandidateIds(databaseFilteredCandidateIds)}
+                        disabled={!databaseFilteredCandidateIds.length || databaseDisplayLoading}
+                      >
+                        {`Select all filtered results (${databaseFilteredCandidateIds.length})`}
+                      </button>
+                      {databaseBulkCandidateIds.length ? (
+                        <button className="ghost-btn" onClick={() => setDatabaseBulkCandidateIds([])}>
+                          {`Clear selection (${databaseBulkCandidateIds.length})`}
+                        </button>
+                      ) : null}
+                      <button
+                        className="ghost-btn"
                         onMouseEnter={() => { void preloadMarketingBulkMailTemplates(); }}
                         onFocus={() => { void preloadMarketingBulkMailTemplates(); }}
-                        onClick={() => void attachCurrentDatabasePageToCampaign()}
+                        onClick={() => void attachSelectedDatabaseCandidatesToCampaign()}
+                        disabled={!databaseBulkCandidateIds.length || databaseDisplayLoading}
                       >
-                        Send Bulk mails
+                        {databaseBulkCandidateIds.length ? `Send Bulk mails (${databaseBulkCandidateIds.length})` : "Send Bulk mails"}
                       </button>
                       {String(state.user?.role || "").toLowerCase() === "admin" ? (
                         <button className="ghost-btn" onClick={() => downloadCandidatesExcel()}>Download results</button>
@@ -29468,6 +29606,11 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                         <button className="ghost-btn" disabled={candidatePage >= totalCandidatePages || databaseDisplayLoading} onClick={() => setCandidatePage((page) => Math.min(totalCandidatePages, page + 1))}>Next</button>
                       </div>
                     </div>
+                    {databaseBulkCandidateIds.length ? (
+                      <div className="status ok" style={{ marginBottom: 12 }}>
+                        {`${databaseBulkCandidateIds.length} selected across ${totalCandidatePages} page${totalCandidatePages === 1 ? "" : "s"}. Changing filters clears this selection.`}
+                      </div>
+                    ) : null}
                     <div className="stack-list">
                       {!databaseRenderedItems.length ? <div className="empty-state">No candidates found for this view.</div> : databaseRenderedItems.map((item) => renderDatabaseCandidateCard(item))}
                     </div>

@@ -6120,6 +6120,16 @@ function restoreBrevoUnsubscribePlaceholder(value = "", replacement = "{{ unsubs
   return String(value || "").split(BREVO_UNSUBSCRIBE_PLACEHOLDER_TOKEN).join(replacement);
 }
 
+function appendMarketingSignatureBeforeUnsubscribe(body = "", signatureHtml = "") {
+  const signature = String(signatureHtml || "").trim();
+  if (!signature) return String(body || "");
+  const block = `<div style="margin-top:16px;">${signature}</div>`;
+  const source = String(body || "");
+  const unsubscribeAt = source.lastIndexOf(BREVO_UNSUBSCRIBE_PLACEHOLDER_TOKEN);
+  if (unsubscribeAt < 0) return `${source}${block}`;
+  return `${source.slice(0, unsubscribeAt)}${block}${source.slice(unsubscribeAt)}`;
+}
+
 function resolveMarketingSenderName(senderActor = {}, fallback = "Kompatible Minds") {
   const explicitName = String(
     senderActor?.full_name
@@ -6144,7 +6154,7 @@ function getBrevoCandidateCampaignConfig() {
   const senderEmail = normalizeMarketingEmail(process.env.BREVO_SENDER_EMAIL || "");
   const senderName = String(process.env.BREVO_SENDER_NAME || "Kompatible Minds").trim() || "Kompatible Minds";
   const listId = Math.max(0, Number(process.env.BREVO_CANDIDATE_LIST_ID || 0) || 0);
-  const dailyCap = Math.max(1, Math.min(300, Number(process.env.MARKETING_DAILY_CAP || 250) || 250));
+  const dailyCap = Math.max(1, Math.min(300, Number(process.env.MARKETING_DAILY_CAP || 300) || 300));
   return { enabled: Boolean(apiKey && senderEmail), apiKey, senderEmail, senderName, listId, dailyCap };
 }
 
@@ -6207,7 +6217,7 @@ function restoreBrevoContactPlaceholders(value = "") {
     .split(BREVO_CONTACT_PLACEHOLDER_TOKENS.company).join("{{ contact.RD_COMPANY }}");
 }
 
-async function createAndSendBrevoMarketingCampaign(config, senderActor = {}, campaign = {}, template = {}, prospects = []) {
+async function createAndSendBrevoMarketingCampaign(config, senderActor = {}, campaign = {}, template = {}, prospects = [], signature = {}) {
   const audience = (Array.isArray(prospects) ? prospects : []).filter((item) => normalizeMarketingEmail(item?.email));
   if (!audience.length) throw new Error("No valid email addresses were selected.");
   if (audience.length > config.dailyCap) throw new Error(`This campaign has ${audience.length} recipients. Your RecruitDesk Brevo safety limit is ${config.dailyCap} per day.`);
@@ -6238,7 +6248,8 @@ async function createAndSendBrevoMarketingCampaign(config, senderActor = {}, cam
     senderPhone: String(senderActor?.phone || senderActor?.mobile || "").trim(),
     senderCompany: "Kompatible Minds"
   }).replace(/{{[^}]+}}/g, "");
-  const campaignHtmlBody = restoreBrevoUnsubscribePlaceholder(restoreBrevoContactPlaceholders(baseBody));
+  const signedBody = appendMarketingSignatureBeforeUnsubscribe(baseBody, signature?.html || "");
+  const campaignHtmlBody = restoreBrevoUnsubscribePlaceholder(restoreBrevoContactPlaceholders(signedBody));
   const hasHtmlBody = /<[^>]+>/.test(campaignHtmlBody);
   const htmlContent = hasHtmlBody
     ? campaignHtmlBody
@@ -6264,7 +6275,7 @@ async function createAndSendBrevoMarketingCampaign(config, senderActor = {}, cam
   return { brevoCampaignId, audienceListId, recipientCount: audience.length, subject: baseSubject, senderEmail, replyToEmail };
 }
 
-async function sendBrevoTransactionalCampaign(config, senderActor = {}, template = {}, prospects = [], attachments = []) {
+async function sendBrevoTransactionalCampaign(config, senderActor = {}, template = {}, prospects = [], attachments = [], signature = {}) {
   const audience = (Array.isArray(prospects) ? prospects : []).filter((item) => normalizeMarketingEmail(item?.email));
   if (!audience.length) throw new Error("No valid email addresses were selected.");
   if (audience.length > config.dailyCap) throw new Error(`This campaign has ${audience.length} recipients. Your RecruitDesk Brevo safety limit is ${config.dailyCap} per day.`);
@@ -6286,21 +6297,25 @@ async function sendBrevoTransactionalCampaign(config, senderActor = {}, template
       senderPhone: String(senderActor?.phone || senderActor?.mobile || "").trim(),
       senderCompany: String(senderActor?.company_name || senderActor?.companyName || "Kompatible Minds").trim()
     });
-    const renderedBody = restoreBrevoUnsubscribePlaceholder(renderMarketingTemplate(bodyTemplate, prospect, {
+    const renderedBodyWithSignature = appendMarketingSignatureBeforeUnsubscribe(renderMarketingTemplate(bodyTemplate, prospect, {
       senderName,
       senderEmail,
       senderPhone: String(senderActor?.phone || senderActor?.mobile || "").trim(),
       senderCompany: String(senderActor?.company_name || senderActor?.companyName || "Kompatible Minds").trim()
-    }), "#");
+    }), signature?.html || "");
+    const renderedBody = restoreBrevoUnsubscribePlaceholder(renderedBodyWithSignature, "#");
     const hasHtmlBody = /<[^>]+>/.test(renderedBody);
     const text = hasHtmlBody ? stripHtmlForText(renderedBody) : renderedBody;
     const html = hasHtmlBody ? renderedBody : `<pre style="font-family:Arial,sans-serif;white-space:pre-wrap;line-height:1.55;">${escapeHtml(text)}</pre>`;
+    const signedText = String(signature?.text || "").trim()
+      ? `${text}\n\n${String(signature.text).trim()}`
+      : text;
     try {
       await sendBrevoCandidateCampaignEmail(config, senderActor, {
         to: prospect.email,
         subject,
         html,
-        text,
+        text: signedText,
         attachments
       });
       sentProspectIds.push(String(prospect?.id || "").trim());
@@ -7032,20 +7047,36 @@ function buildMarketingSignatureHtmlAndText(settings = {}, fallbackSettings = {}
   return { html: finalHtml, text: finalText };
 }
 
+function buildAutomaticMarketingSignature(sender = {}) {
+  const name = String(sender?.name || "Kompatible Minds").trim() || "Kompatible Minds";
+  const email = normalizeMarketingEmail(sender?.email || "");
+  const phone = String(sender?.phone || sender?.mobile || "").trim();
+  const lines = [
+    "Regards,",
+    name,
+    email ? `<a href="mailto:${escapeHtml(email)}">${escapeHtml(email)}</a>` : "",
+    phone ? escapeHtml(phone) : ""
+  ].filter(Boolean);
+  return {
+    html: `<div style="font-family:Arial,sans-serif;font-size:13px;line-height:1.55;color:#374151;">${lines.join("<br/>")}</div>`,
+    text: ["Regards,", name, email, phone].filter(Boolean).join("\n")
+  };
+}
+
 async function processMarketingWorkerTickForActor(actor, options = {}) {
   const companyId = encodeURIComponent(String(actor?.companyId || "").trim());
   if (!companyId) return { sent: 0 };
   const batchPerCampaign = Math.max(1, Math.min(50, Number(options?.batchPerCampaign || 1)));
+  const requestedCampaignId = String(options?.campaignId || "").trim();
   const brevoConfig = getBrevoCandidateCampaignConfig();
   const companyUsers = await listCompanyUsers(String(actor?.companyId || "").trim()).catch(() => []);
   const userById = new Map((Array.isArray(companyUsers) ? companyUsers : []).map((item) => [String(item?.id || "").trim(), item]));
-  const sharedCopySettings = await getCompanySharedExportPresets(String(actor?.companyId || "").trim()).catch(() => ({}));
   const smtpByUserId = new Map();
   const jobsById = new Map();
   const now = new Date();
   const campaigns = await supabaseTableFetch(
     "marketing_campaigns",
-    `?select=*&company_id=eq.${companyId}&status=eq.active${buildMarketingOwnerFilter(actor, "created_by")}&limit=50`
+    `?select=*&company_id=eq.${companyId}&status=eq.active${requestedCampaignId ? `&id=eq.${encodeURIComponent(requestedCampaignId)}` : ""}${buildMarketingOwnerFilter(actor, "created_by")}&limit=50`
   );
   let sent = 0;
   let failed = 0;
@@ -7056,14 +7087,14 @@ async function processMarketingWorkerTickForActor(actor, options = {}) {
     if (!isAdminActor(actor) && senderUserId !== String(actor?.id || "").trim()) continue;
     const senderUser = userById.get(senderUserId) || null;
     if (!senderUser?.id) continue;
-    if (!brevoConfig.enabled && !smtpByUserId.has(senderUserId)) {
+    if (!smtpByUserId.has(senderUserId)) {
       const smtp = await getUserSmtpSettings({
         companyId: String(actor?.companyId || "").trim(),
         userId: senderUserId
       }).catch(() => null);
       smtpByUserId.set(senderUserId, smtp || null);
     }
-    const senderSmtp = brevoConfig.enabled ? {} : smtpByUserId.get(senderUserId);
+    const senderSmtp = smtpByUserId.get(senderUserId);
     if (!brevoConfig.enabled && !senderSmtp) continue;
     const senderActor = {
       ...actor,
@@ -7073,13 +7104,16 @@ async function processMarketingWorkerTickForActor(actor, options = {}) {
       role: String(senderUser.role || actor?.role || "").trim(),
       companyId: String(actor?.companyId || "").trim()
     };
-    const signature = buildMarketingSignatureHtmlAndText(senderSmtp || {}, sharedCopySettings || {});
+    const savedSignature = buildMarketingSignatureHtmlAndText(senderSmtp || {});
+    const signature = String(savedSignature?.html || "").trim() || String(savedSignature?.text || "").trim()
+      ? savedSignature
+      : buildAutomaticMarketingSignature(senderActor);
     const templateRows = await supabaseTableFetch("marketing_templates", `?select=*&campaign_id=eq.${encodeURIComponent(campaignId)}&company_id=eq.${companyId}&limit=1`);
     const template = Array.isArray(templateRows) && templateRows.length ? templateRows[0] : null;
     if (!template?.subject || !template?.body_text) continue;
     const templateParsed = stripMarketingTemplateAttachment(String(template.body_text || ""));
     const runtimeParsed = stripBulkJdRuntimeMetadata(String(templateParsed.cleanBody || ""));
-    const templateBody = String(runtimeParsed.cleanBody || "").trim();
+    const templateBody = protectBrevoUnsubscribePlaceholder(String(runtimeParsed.cleanBody || "").trim());
     const templateAttachment = templateParsed.attachment;
     const runtimeMeta = runtimeParsed.metadata;
     if (!templateBody) continue;
@@ -7111,20 +7145,19 @@ async function processMarketingWorkerTickForActor(actor, options = {}) {
         senderPhone: String(senderActor?.phone || senderActor?.mobile || "").trim(),
         senderCompany: String(senderActor?.company_name || senderActor?.companyName || "").trim()
       });
-      const renderedBody = renderMarketingTemplate(templateBody, prospect, {
+      const renderedBodyWithSignature = appendMarketingSignatureBeforeUnsubscribe(renderMarketingTemplate(templateBody, prospect, {
         senderName: String(senderActor?.name || "").trim(),
         senderEmail: String(senderActor?.email || "").trim(),
         senderPhone: String(senderActor?.phone || senderActor?.mobile || "").trim(),
         senderCompany: String(senderActor?.company_name || senderActor?.companyName || "").trim()
-      });
+      }), signature.html || "");
+      const renderedBody = restoreBrevoUnsubscribePlaceholder(renderedBodyWithSignature, "#");
       const hasHtmlBody = /<[^>]+>/.test(renderedBody);
       const textBase = hasHtmlBody ? stripHtmlForText(renderedBody) : renderedBody;
       const htmlBase = hasHtmlBody
         ? renderedBody
         : `<pre style="font-family:Arial,sans-serif;white-space:pre-wrap;">${escapeHtml(textBase)}</pre>`;
-      const html = signature.html
-        ? `${htmlBase}<div style="margin-top:16px;">${signature.html}</div>`
-        : htmlBase;
+      const html = htmlBase;
       const text = signature.text
         ? `${textBase}\n\n${signature.text}`
         : textBase;
@@ -18522,6 +18555,14 @@ const server = http.createServer(async (req, res) => {
         email: normalizeMarketingEmail(senderUser?.email || actor.email || ""),
         companyId: String(actor.companyId || "").trim()
       };
+      const senderMailSettings = await getUserSmtpSettings({
+        companyId: String(actor.companyId || "").trim(),
+        userId: senderActor.id
+      }).catch(() => null);
+      const savedSignature = buildMarketingSignatureHtmlAndText(senderMailSettings || {});
+      const signature = String(savedSignature?.html || "").trim() || String(savedSignature?.text || "").trim()
+        ? savedSignature
+        : buildAutomaticMarketingSignature(senderActor);
       const subject = String(body.subject || "").trim();
       const bodyText = protectBrevoUnsubscribePlaceholder(sanitizeBrevoEmailHtml(stripMarketingTemplateAttachment(String(body.bodyText || "")).cleanBody).cleanBody.trim());
       if (!subject || !bodyText) throw new Error("Sample subject and body are required.");
@@ -18540,14 +18581,16 @@ const server = http.createServer(async (req, res) => {
         senderPhone: "",
         senderCompany: "Kompatible Minds"
       });
-      const renderedBody = restoreBrevoUnsubscribePlaceholder(renderMarketingTemplate(bodyText, sampleProspect, {
+      const renderedBodyWithSignature = appendMarketingSignatureBeforeUnsubscribe(renderMarketingTemplate(bodyText, sampleProspect, {
         senderName: senderActor.name,
         senderEmail: senderActor.email,
         senderPhone: "",
         senderCompany: "Kompatible Minds"
-      }), "#");
+      }), signature.html || "");
+      const renderedBody = restoreBrevoUnsubscribePlaceholder(renderedBodyWithSignature, "#");
       const hasHtmlBody = /<[^>]+>/.test(renderedBody);
-      const text = hasHtmlBody ? stripHtmlForText(renderedBody) : renderedBody;
+      const textBase = hasHtmlBody ? stripHtmlForText(renderedBody) : renderedBody;
+      const text = signature.text ? `${textBase}\n\n${signature.text}` : textBase;
       const html = hasHtmlBody ? renderedBody : `<pre style="font-family:Arial,sans-serif;white-space:pre-wrap;">${escapeHtml(text)}</pre>`;
       const brevoConfig = getBrevoCandidateCampaignConfig();
       if (!brevoConfig.enabled) throw new Error("Brevo campaign sender is not configured on the server.");
@@ -18593,9 +18636,26 @@ const server = http.createServer(async (req, res) => {
         if (type === "bounce" || type === "bounced" || type === "failed") byCampaign[id].bounced += 1;
         if (type === "reply" || type === "replied") byCampaign[id].replies += 1;
       });
+      const queueRows = await supabaseTableFetch(
+        "marketing_campaign_prospects",
+        `?select=campaign_id,state&company_id=eq.${companyId}&limit=10000`
+      ).catch(() => []);
+      const queueByCampaign = {};
+      (Array.isArray(queueRows) ? queueRows : []).forEach((row) => {
+        const id = String(row?.campaign_id || "").trim();
+        if (!id) return;
+        if (!queueByCampaign[id]) queueByCampaign[id] = { recipients: 0, queued: 0, cancelled: 0 };
+        queueByCampaign[id].recipients += 1;
+        const state = String(row?.state || "").trim().toLowerCase();
+        if (state === "ready") queueByCampaign[id].queued += 1;
+        if (state === "cancelled") queueByCampaign[id].cancelled += 1;
+      });
       const nextItems = (Array.isArray(items) ? items : []).map((item) => ({
         ...item,
-        stats: byCampaign[String(item?.id || "").trim()] || { sent: 0, bounced: 0, replies: 0, total: 0 }
+        stats: {
+          ...(byCampaign[String(item?.id || "").trim()] || { sent: 0, bounced: 0, replies: 0, total: 0 }),
+          ...(queueByCampaign[String(item?.id || "").trim()] || { recipients: 0, queued: 0, cancelled: 0 })
+        }
       }));
       sendJson(res, 200, { ok: true, result: { items: nextItems, dateFilter: { dateFrom, dateTo } } });
     } catch (error) {
@@ -19201,7 +19261,10 @@ const server = http.createServer(async (req, res) => {
       );
       const campaign = Array.isArray(campaignRows) && campaignRows.length ? campaignRows[0] : null;
       if (!campaign) throw new Error("Campaign not found.");
-      if (Number(campaign?.brevo_campaign_id || 0)) throw new Error("This campaign has already been sent to Brevo. Create a new campaign to send again.");
+      const campaignStatus = String(campaign?.status || "").trim().toLowerCase();
+      if (Number(campaign?.brevo_campaign_id || 0) && !["active", "paused"].includes(campaignStatus)) {
+        throw new Error("This campaign has already been sent to Brevo. Create a new campaign to send again.");
+      }
       const brevoConfig = getBrevoCandidateCampaignConfig();
       if (!brevoConfig.enabled) throw new Error("Brevo is not configured. Check BREVO_API_KEY and BREVO_SENDER_EMAIL.");
       // This query intentionally runs before Brevo creation: it verifies that the one-time
@@ -19237,56 +19300,84 @@ const server = http.createServer(async (req, res) => {
       );
       const prospects = (Array.isArray(prospectRows) ? prospectRows : []).filter((item) => String(item?.status || "").trim().toLowerCase() === "active" && normalizeMarketingEmail(item?.email));
       if (!prospects.length) throw new Error("No active recipients with valid email addresses were found.");
+      const sentTodayRows = await supabaseTableFetch(
+        "marketing_message_events",
+        `?select=id&company_id=eq.${companyId}&event_type=eq.sent&event_at=gte.${encodeURIComponent(new Date(Date.now() - (24 * 60 * 60 * 1000)).toISOString())}&limit=${brevoConfig.dailyCap}`
+      ).catch(() => []);
+      const sentToday = Array.isArray(sentTodayRows) ? sentTodayRows.length : 0;
+      const availableToday = Math.max(0, brevoConfig.dailyCap - sentToday);
+      const scheduledTodayCount = Math.min(prospects.length, availableToday);
+      const sendNowProspects = usesJdAttachment
+        ? []
+        : prospects.slice(0, scheduledTodayCount);
+      const queuedCount = Math.max(0, prospects.length - scheduledTodayCount);
+      const hasBackgroundQueue = usesJdAttachment || queuedCount > 0;
       const companyUsers = await listCompanyUsers(String(actor.companyId || "").trim()).catch(() => []);
       const senderUserId = String(campaign?.sender_user_id || actor.id || "").trim();
       const senderUser = (Array.isArray(companyUsers) ? companyUsers : []).find((item) => String(item?.id || "").trim() === senderUserId) || actor;
+      const senderMailSettings = await getUserSmtpSettings({
+        companyId: String(actor.companyId || "").trim(),
+        userId: String(senderUser?.id || senderUserId || actor.id || "").trim()
+      }).catch(() => null);
+      const savedSignature = buildMarketingSignatureHtmlAndText(senderMailSettings || {});
+      const signature = String(savedSignature?.html || "").trim() || String(savedSignature?.text || "").trim()
+        ? savedSignature
+        : buildAutomaticMarketingSignature(senderUser || actor);
       let sentCampaign;
       if (usesJdAttachment) {
         if (!docxLib) throw new Error("JD Word attachment is not available on the server yet. Please redeploy and try again.");
         const jobs = await listCompanyJobs(String(actor.companyId || "").trim(), senderUserId).catch(() => []);
         const job = (Array.isArray(jobs) ? jobs : []).find((item) => String(item?.id || "").trim() === String(runtimeMeta.jobId || "").trim()) || null;
         if (!job) throw new Error("The selected JD is no longer available. Choose the JD again and resend.");
-        const docxBuffer = await buildJobShareDocxBuffer({
-          job,
-          introText: String(runtimeMeta.introText || "").trim(),
-          senderName: String(senderUser?.name || actor?.name || "").trim(),
-          applyLink: String(runtimeMeta.applyLink || "").trim(),
-          jdShareMode: String(runtimeMeta.jdShareMode || "normal").trim()
-        });
-        if (!docxBuffer) throw new Error("JD Word attachment could not be generated. Please retry.");
-        const attachments = [{
-          filename: `${String(job?.title || "job-description").replace(/[^\w\s.-]+/g, "").slice(0, 80) || "job-description"}.docx`,
-          content: docxBuffer,
-          contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        }];
-        if (templateParsed.attachment?.filename && templateParsed.attachment?.fileData) {
-          attachments.push({
-            filename: templateParsed.attachment.filename,
-            content: Buffer.from(String(templateParsed.attachment.fileData || "").replace(/^data:[^;]+;base64,/i, ""), "base64"),
-            contentType: String(templateParsed.attachment.mimeType || "application/octet-stream").trim() || "application/octet-stream"
+        if (sendNowProspects.length) {
+          const docxBuffer = await buildJobShareDocxBuffer({
+            job,
+            introText: String(runtimeMeta.introText || "").trim(),
+            senderName: String(senderUser?.name || actor?.name || "").trim(),
+            applyLink: String(runtimeMeta.applyLink || "").trim(),
+            jdShareMode: String(runtimeMeta.jdShareMode || "normal").trim()
           });
+          if (!docxBuffer) throw new Error("JD Word attachment could not be generated. Please retry.");
+          const attachments = [{
+            filename: `${String(job?.title || "job-description").replace(/[^\w\s.-]+/g, "").slice(0, 80) || "job-description"}.docx`,
+            content: docxBuffer,
+            contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          }];
+          if (templateParsed.attachment?.filename && templateParsed.attachment?.fileData) {
+            attachments.push({
+              filename: templateParsed.attachment.filename,
+              content: Buffer.from(String(templateParsed.attachment.fileData || "").replace(/^data:[^;]+;base64,/i, ""), "base64"),
+              contentType: String(templateParsed.attachment.mimeType || "application/octet-stream").trim() || "application/octet-stream"
+            });
+          }
+          sentCampaign = await sendBrevoTransactionalCampaign(brevoConfig, senderUser, {
+            subject: template.subject,
+            body_text: runtimeParsed.cleanBody
+          }, sendNowProspects, attachments, signature);
+        } else {
+          sentCampaign = { provider: "brevo_transactional", recipientCount: 0, sentProspectIds: [] };
         }
-        sentCampaign = await sendBrevoTransactionalCampaign(brevoConfig, senderUser, {
-          subject: template.subject,
-          body_text: runtimeParsed.cleanBody
-        }, prospects, attachments);
       } else {
-        sentCampaign = await createAndSendBrevoMarketingCampaign(brevoConfig, senderUser, campaign, {
-          subject: template.subject,
-          body_text: runtimeParsed.cleanBody
-        }, prospects);
+        sentCampaign = sendNowProspects.length
+          ? await createAndSendBrevoMarketingCampaign(brevoConfig, senderUser, campaign, {
+              subject: template.subject,
+              body_text: runtimeParsed.cleanBody
+            }, sendNowProspects, signature)
+          : { provider: "brevo_marketing", recipientCount: 0 };
       }
       const now = toIsoNow();
       await supabaseTableFetch("marketing_campaigns", `?id=eq.${encodeURIComponent(campaignId)}&company_id=eq.${companyId}&select=*`, {
         method: "PATCH",
         body: {
-          status: "sent",
+          status: hasBackgroundQueue ? "active" : "sent",
           source: String(campaign?.source || "recruiter_portal"),
           audience_type: /candidate|captured|recruiter_portal/i.test(String(campaign?.source || "")) ? "candidate" : "sales",
-          provider: String(sentCampaign?.provider || "brevo_marketing"),
+          provider: hasBackgroundQueue
+            ? `${String(sentCampaign?.provider || "brevo_marketing").replace(/_queue$/i, "")}_queue`
+            : String(sentCampaign?.provider || "brevo_marketing"),
           brevo_campaign_id: sentCampaign.brevoCampaignId || null,
           brevo_audience_list_id: sentCampaign.audienceListId || null,
-          sent_at: now,
+          sent_at: sendNowProspects.length ? now : (campaign?.sent_at || null),
           updated_at: now
         },
         prefer: "return=minimal"
@@ -19294,7 +19385,7 @@ const server = http.createServer(async (req, res) => {
       const recipientIdSet = new Set(
         (Array.isArray(sentCampaign?.sentProspectIds) && sentCampaign.sentProspectIds.length
           ? sentCampaign.sentProspectIds
-          : prospects.map((item) => String(item?.id || "").trim()))
+          : sendNowProspects.map((item) => String(item?.id || "").trim()))
           .map((id) => String(id || "").trim())
           .filter(Boolean)
       );
@@ -19317,7 +19408,20 @@ const server = http.createServer(async (req, res) => {
           prefer: "return=minimal"
         });
       }));
-      sendJson(res, 200, { ok: true, result: sentCampaign });
+      sendJson(res, 200, {
+        ok: true,
+        result: {
+          ...sentCampaign,
+          recipientCount: sendNowProspects.length,
+          totalRecipients: prospects.length,
+          sentNowCount: sendNowProspects.length,
+          scheduledTodayCount,
+          queuedCount,
+          backgroundQueue: hasBackgroundQueue,
+          dailyCap: brevoConfig.dailyCap,
+          availableToday
+        }
+      });
     } catch (error) {
       sendJson(res, 400, { ok: false, error: String(error?.message || error) });
     }
@@ -19456,6 +19560,51 @@ const server = http.createServer(async (req, res) => {
         prefer: "return=representation"
       });
       sendJson(res, 200, { ok: true, result: Array.isArray(updated) && updated.length ? updated[0] : null });
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: String(error?.message || error) });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && /^\/company\/marketing\/campaigns\/[^/]+\/cancel-remaining$/.test(requestUrl.pathname)) {
+    try {
+      const actor = await requireSessionUser(getBearerToken(req));
+      const campaignId = String(requestUrl.pathname.replace(/^\/company\/marketing\/campaigns\//, "").replace(/\/cancel-remaining$/, "")).trim();
+      const campaignAccess = await getMarketingCampaignForActor(actor, campaignId);
+      if (!campaignAccess) throw new Error("Campaign not found or not accessible.");
+      const companyId = encodeURIComponent(String(actor.companyId || "").trim());
+      const cancelledRows = await supabaseTableFetch(
+        "marketing_campaign_prospects",
+        `?campaign_id=eq.${encodeURIComponent(campaignId)}&company_id=eq.${companyId}&state=eq.ready&select=id`,
+        {
+          method: "PATCH",
+          body: { state: "cancelled", updated_at: toIsoNow() },
+          prefer: "return=representation"
+        }
+      );
+      await supabaseTableFetch("marketing_campaigns", `?id=eq.${encodeURIComponent(campaignId)}&company_id=eq.${companyId}&select=*`, {
+        method: "PATCH",
+        body: { status: "cancelled", updated_at: toIsoNow() },
+        prefer: "return=minimal"
+      });
+      sendJson(res, 200, { ok: true, result: { cancelled: Array.isArray(cancelledRows) ? cancelledRows.length : 0 } });
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: String(error?.message || error) });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && /^\/company\/marketing\/campaigns\/[^/]+\/send-queued-batch$/.test(requestUrl.pathname)) {
+    try {
+      const actor = await requireSessionUser(getBearerToken(req));
+      const campaignId = String(requestUrl.pathname.replace(/^\/company\/marketing\/campaigns\//, "").replace(/\/send-queued-batch$/, "")).trim();
+      const campaignAccess = await getMarketingCampaignForActor(actor, campaignId);
+      if (!campaignAccess) throw new Error("Campaign not found or not accessible.");
+      const campaignStatus = String(campaignAccess?.status || "").trim().toLowerCase();
+      if (campaignStatus === "paused") throw new Error("Resume the queue before sending the next batch.");
+      if (campaignStatus !== "active") throw new Error("Only an active queued campaign can send the next batch.");
+      const result = await processMarketingWorkerTickForActor(actor, { campaignId, batchPerCampaign: 50 });
+      sendJson(res, 200, { ok: true, result: { sent: Number(result?.sent || 0), failed: Number(result?.failed || 0), batchSize: 50 } });
     } catch (error) {
       sendJson(res, 400, { ok: false, error: String(error?.message || error) });
     }
