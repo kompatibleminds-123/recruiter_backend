@@ -10503,6 +10503,7 @@ function PortalApp({ token, onLogout }) {
   const [assignCandidateId, setAssignCandidateId] = useState("");
   const [bulkAssignApplicantIds, setBulkAssignApplicantIds] = useState([]);
   const [bulkAssignCandidateIds, setBulkAssignCandidateIds] = useState([]);
+  const [capturedSelectAllBusy, setCapturedSelectAllBusy] = useState(false);
   const [applicantPage, setApplicantPage] = useState(1);
   const [applicantPageSize, setApplicantPageSize] = useState(25);
   const [applicantSortBy, setApplicantSortBy] = useState("created"); // created | updated
@@ -14516,6 +14517,36 @@ function PortalApp({ token, onLogout }) {
     setCapturedStatsSnapshot(envelope?.data || null);
   }
 
+  async function selectAllFilteredCapturedCandidates() {
+    if (!token || capturedSelectAllBusy) return;
+    const expectedTotal = Math.max(0, Number(capturedListMeta?.total || 0));
+    if (!expectedTotal) {
+      setBulkAssignCandidateIds([]);
+      return;
+    }
+    setCapturedSelectAllBusy(true);
+    try {
+      const pageSize = 200;
+      const firstQuery = buildCapturedQueryParams(candidateFiltersApplied, 1, pageSize, capturedSortBy);
+      const firstResult = await api(`/company/captured/list?${firstQuery}`, token);
+      const firstItems = Array.isArray(firstResult?.items) ? firstResult.items : [];
+      const totalPages = Math.max(1, Number(firstResult?.totalPages || 1));
+      const allItems = [...firstItems];
+      for (let page = 2; page <= totalPages; page += 1) {
+        const query = buildCapturedQueryParams(candidateFiltersApplied, page, pageSize, capturedSortBy);
+        const result = await api(`/company/captured/list?${query}`, token);
+        if (Array.isArray(result?.items)) allItems.push(...result.items);
+      }
+      const ids = Array.from(new Set(allItems.map((item) => String(item?.id || "").trim()).filter(Boolean)));
+      setBulkAssignCandidateIds(ids);
+      setStatus("captured", `${ids.length} filtered candidate${ids.length === 1 ? "" : "s"} selected across ${totalPages} page${totalPages === 1 ? "" : "s"}.`, "ok");
+    } catch (error) {
+      setStatus("captured", `Could not select all filtered candidates: ${String(error?.message || error)}`, "error");
+    } finally {
+      setCapturedSelectAllBusy(false);
+    }
+  }
+
   async function reloadIntakeSlice() {
     if (!token) return;
     const intakeResult = await api("/company/applicant-intake-secret", token).catch(() => null);
@@ -16799,7 +16830,7 @@ function PortalApp({ token, onLogout }) {
       <article className="item-card compact-card" key={stableItemKey}>
         <div className="item-card__top">
           <div>
-            {candidateId ? (
+            {candidateId && databaseBulkCandidateIds.length ? (
               <label className="checkbox-row" style={{ marginBottom: 10 }}>
                 <input
                   type="checkbox"
@@ -17685,6 +17716,21 @@ function PortalApp({ token, onLogout }) {
     candidateFiltersApplied.outcomes,
     candidateFiltersApplied.activeStates,
     capturedPageSize
+  ]);
+  useEffect(() => {
+    setBulkAssignCandidateIds([]);
+  }, [
+    candidateFiltersApplied.q,
+    candidateFiltersApplied.view,
+    candidateFiltersApplied.dateFrom,
+    candidateFiltersApplied.dateTo,
+    candidateFiltersApplied.clients,
+    candidateFiltersApplied.jds,
+    candidateFiltersApplied.assignedTo,
+    candidateFiltersApplied.capturedBy,
+    candidateFiltersApplied.sources,
+    candidateFiltersApplied.outcomes,
+    candidateFiltersApplied.activeStates
   ]);
 
   const quickUpdateMatches = useMemo(() => {
@@ -30137,6 +30183,17 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                     {`Select page (${capturedCandidates.length})`}
                   </button>
                 ) : null}
+                {Number(capturedListMeta?.total || 0) > capturedCandidates.length ? (
+                  <button
+                    className="ghost-btn"
+                    disabled={capturedSelectAllBusy}
+                    onClick={() => void selectAllFilteredCapturedCandidates()}
+                  >
+                    {capturedSelectAllBusy
+                      ? "Selecting filtered results..."
+                      : `Select all filtered results (${Number(capturedListMeta?.total || 0)})`}
+                  </button>
+                ) : null}
                 {bulkAssignCandidateIds.length ? (
                   <>
                     <button className="ghost-btn" onClick={() => setBulkAssignCandidateIds([])}>
@@ -30167,6 +30224,13 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                   </>
                 ) : null}
               </div>
+              {bulkAssignCandidateIds.length ? (
+                <div className="muted" style={{ marginTop: 8 }}>
+                  {bulkAssignCandidateIds.length === Number(capturedListMeta?.total || 0)
+                    ? `${bulkAssignCandidateIds.length} selected across ${totalCapturedPages} page${totalCapturedPages === 1 ? "" : "s"}. Changing filters clears this selection.`
+                    : `${bulkAssignCandidateIds.length} selected. Changing filters clears this selection.`}
+                </div>
+              ) : null}
               {workspaceDataReady ? (
                 <div className="button-row tight" style={{ justifyContent: "space-between", alignItems: "center", gap: 10 }}>
                   <div className="muted">
@@ -30286,6 +30350,7 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                     : "";
                   return (
                     <article className="item-card compact-card captured-note-card" key={item.id}>
+                      {bulkAssignCandidateIds.length ? (
                       <label className="captured-top-select captured-top-select--card">
                         <input
                           type="checkbox"
@@ -30299,6 +30364,7 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                           }}
                         />
                       </label>
+                      ) : null}
                       <div className="captured-note-main">
                         <div className="captured-note-col captured-note-col--profile">
                           <div className="captured-note-title-row">
