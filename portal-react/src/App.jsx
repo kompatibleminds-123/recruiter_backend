@@ -23182,11 +23182,50 @@ function PortalApp({ token, onLogout }) {
   function getBulkJdJobsForSender(senderUserId = "") {
     const selectedId = String(senderUserId || state.user?.id || "").trim();
     if (!selectedId) return [];
-    return (Array.isArray(state.jobs) ? state.jobs : []).filter((job) => {
+    const selectedUser = (Array.isArray(state.users) ? state.users : []).find((item) => String(item?.id || "").trim() === selectedId)
+      || (selectedId === String(state.user?.id || "").trim() ? state.user : null);
+    const isAdminSender = String(selectedUser?.role || "").trim().toLowerCase() === "admin";
+    const jobs = (Array.isArray(state.jobs) ? state.jobs : []).filter((job) => !job?.isArchived && !job?.archived_at && !job?.archivedAt);
+    if (isAdminSender) return jobs;
+    return jobs.filter((job) => {
       const ownerId = String(job?.ownerRecruiterId || job?.owner_recruiter_id || "").trim();
       const assigned = Array.isArray(job?.assignedRecruiters) ? job.assignedRecruiters : [];
       return ownerId === selectedId || assigned.some((item) => String(item?.id || "").trim() === selectedId);
     });
+  }
+
+  function handleDbCampaignSenderChange(nextSenderUserId = "") {
+    const senderId = String(nextSenderUserId || "").trim();
+    const isJdMode = String(dbCampaignAttachModal?.contentSource || "").trim() === "jd";
+    const nextMode = String(dbCampaignAttachModal?.jdShareMode || "normal").trim().toLowerCase() === "anonymous" ? "anonymous" : "normal";
+    const nextJobs = getBulkJdJobsForSender(senderId);
+    const currentJobId = String(dbCampaignAttachModal?.jdJobId || "").trim();
+    const nextJobId = nextJobs.some((job) => String(job?.id || "").trim() === currentJobId) ? currentJobId : "";
+    setDbCampaignAttachModal((current) => {
+      if (!isJdMode) return { ...current, senderUserId: senderId };
+      const draft = buildDbCampaignModalJdDraftSync(
+        nextJobId,
+        "",
+        current?.jdShareMode || "normal",
+        getDbCampaignSenderContext(senderId),
+        current?.attachJdFile !== false,
+        current?.jdOutreachMode || "initial"
+      );
+      return {
+        ...current,
+        senderUserId: senderId,
+        ...(draft || {
+          jdJobId: "",
+          campaignName: "",
+          templateName: "",
+          templateSubject: "",
+          templateBodyText: ""
+        })
+      };
+    });
+    if (isJdMode && nextJobId) {
+      void enhanceDbCampaignModalJdLink(nextJobId, { senderUserId: senderId, jdShareMode: nextMode });
+    }
   }
 
   async function enhanceDbCampaignModalJdLink(jobId = "", { senderUserId = "", jdShareMode = "normal" } = {}) {
@@ -34353,6 +34392,21 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
               return (
             <div className="form-grid">
               <label>
+                <span>Send from</span>
+                <select
+                  value={dbCampaignAttachModal.senderUserId || String(marketingSenderOptions?.[0]?.id || "")}
+                  onChange={(e) => handleDbCampaignSenderChange(e.target.value)}
+                  disabled={dbCampaignAttachModal.busy}
+                >
+                  {marketingSenderOptions.map((option) => (
+                    <option key={`db-campaign-sender-${option.id}`} value={option.id}>{option.label}</option>
+                  ))}
+                </select>
+                {dbCampaignAttachModal.contentSource === "jd" ? (
+                  <span className="field-help">Admin sender can choose any active JD. Recruiter sender sees only their assigned JDs.</span>
+                ) : null}
+              </label>
+              <label>
                 <span>Template mode</span>
                 <div className="button-row" style={{ justifyContent: "flex-start", gap: 8 }}>
                   <button
@@ -34576,50 +34630,6 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                   placeholder="Tag"
                   disabled={dbCampaignAttachModal.busy}
                 />
-              </label>
-              <label>
-                <span>Send from</span>
-                <select
-                  value={dbCampaignAttachModal.senderUserId || String(marketingSenderOptions?.[0]?.id || "")}
-                  onChange={(e) => {
-                    const nextSenderUserId = e.target.value;
-                    const isJdMode = String(dbCampaignAttachModal?.contentSource || "").trim() === "jd";
-                    const nextMode = String(dbCampaignAttachModal?.jdShareMode || "normal").trim().toLowerCase() === "anonymous" ? "anonymous" : "normal";
-                    const nextJobs = getBulkJdJobsForSender(nextSenderUserId);
-                    const currentJobId = String(dbCampaignAttachModal?.jdJobId || "").trim();
-                    const nextJobId = nextJobs.some((job) => String(job?.id || "").trim() === currentJobId) ? currentJobId : "";
-                    setDbCampaignAttachModal((current) => {
-                    if (!isJdMode) return { ...current, senderUserId: nextSenderUserId };
-                    const draft = buildDbCampaignModalJdDraftSync(
-                      nextJobId,
-                      "",
-                      current?.jdShareMode || "normal",
-                      getDbCampaignSenderContext(nextSenderUserId),
-                      current?.attachJdFile !== false,
-                      current?.jdOutreachMode || "initial"
-                    );
-                    return {
-                      ...current,
-                      senderUserId: nextSenderUserId,
-                      ...(draft || {
-                        jdJobId: "",
-                        campaignName: "",
-                        templateName: "",
-                        templateSubject: "",
-                        templateBodyText: ""
-                      })
-                    };
-                    });
-                    if (isJdMode && nextJobId) {
-                      void enhanceDbCampaignModalJdLink(nextJobId, { senderUserId: nextSenderUserId, jdShareMode: nextMode });
-                    }
-                  }}
-                  disabled={dbCampaignAttachModal.busy}
-                >
-                  {marketingSenderOptions.map((option) => (
-                    <option key={`db-campaign-sender-${option.id}`} value={option.id}>{option.label}</option>
-                  ))}
-                </select>
               </label>
               <label>
                 <span>Subject</span>

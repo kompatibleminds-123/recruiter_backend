@@ -4750,6 +4750,11 @@ function isRecruiterAssignedToJob(job = {}, recruiterId = "") {
   return assigned.some((item) => String(item?.id || "").trim() === safeRecruiterId);
 }
 
+function canMarketingSenderShareJob(sender = {}, job = {}) {
+  if (String(sender?.role || "").trim().toLowerCase() === "admin") return true;
+  return isRecruiterAssignedToJob(job, sender?.id);
+}
+
 async function resolveJobShareApplyLinkForActor(actor, job) {
   const applyBase = String(process.env.PUBLIC_PORTAL_BASE_URL || "https://recruit.kompatibleminds.com").trim().replace(/\/+$/, "");
   const jobId = String(job?.id || "").trim();
@@ -7128,7 +7133,7 @@ async function processMarketingWorkerTickForActor(actor, options = {}) {
     if (runtimeMeta?.jobId) {
       const jobs = await listCompanyJobs(String(actor?.companyId || "").trim(), String(senderActor?.id || "").trim()).catch(() => []);
       const job = (Array.isArray(jobs) ? jobs : []).find((item) => String(item?.id || "").trim() === String(runtimeMeta.jobId || "").trim()) || null;
-      if (!job || !isRecruiterAssignedToJob(job, senderActor.id)) {
+      if (!job || !canMarketingSenderShareJob(senderActor, job)) {
         await supabaseTableFetch(
           "marketing_campaigns",
           `?id=eq.${encodeURIComponent(campaignId)}&company_id=eq.${companyId}&select=*`,
@@ -19338,7 +19343,7 @@ const server = http.createServer(async (req, res) => {
       if (runtimeMeta?.jobId) {
         const jobs = await listCompanyJobs(String(actor.companyId || "").trim(), senderUserId).catch(() => []);
         const selectedJob = (Array.isArray(jobs) ? jobs : []).find((item) => String(item?.id || "").trim() === String(runtimeMeta.jobId || "").trim()) || null;
-        if (!selectedJob || !isRecruiterAssignedToJob(selectedJob, senderUserId)) {
+        if (!selectedJob || !canMarketingSenderShareJob(senderUser, selectedJob)) {
           throw new Error("The selected sender is not assigned to this JD. Choose a sender assigned to the JD.");
         }
       }
