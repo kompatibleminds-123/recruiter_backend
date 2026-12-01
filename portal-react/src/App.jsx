@@ -22717,7 +22717,7 @@ function PortalApp({ token, onLogout }) {
               recruiterPhone: String(getDbCampaignSenderContext(dbCampaignAttachModal?.senderUserId || "")?.phone || "").trim()
             }
           ),
-          applyLink: String(
+          applyLink: extractBulkJdApplyLink(templateBodyTextRaw) || String(
             String(dbCampaignAttachModal?.jdShareMode || "normal").trim().toLowerCase() === "anonymous"
               ? getPublicApplyLink(String(dbCampaignAttachModal?.jdJobId || "").trim())
               : getApplyLink(String(dbCampaignAttachModal?.jdJobId || "").trim())
@@ -23057,6 +23057,13 @@ function PortalApp({ token, onLogout }) {
     } catch {
       return source;
     }
+  }
+
+  function extractBulkJdApplyLink(bodyText = "") {
+    const source = String(bodyText || "");
+    const matchedLink = source.match(/href=["']([^"']*\/apply(?:-public)?\/[^"']*)["']/i)
+      || source.match(/(https?:\/\/[^\s<"']+\/apply(?:-public)?\/[^\s<"']+)/i);
+    return String(matchedLink?.[1] || "").replace(/&amp;/g, "&").trim();
   }
 
   function getBulkJdOutreachDefinition(value = "initial", settings = copySettings) {
@@ -23462,13 +23469,33 @@ function PortalApp({ token, onLogout }) {
       setDbCampaignAttachModal((current) => ({ ...current, testStatus: "Enter an internal team email, subject and template body before sending a sample.", testStatusKind: "error" }));
       return;
     }
+    const isJdSample = String(dbCampaignAttachModal?.contentSource || "").trim().toLowerCase() === "jd";
+    const sampleBodyText = isJdSample
+      ? appendBulkJdRuntimeMetadata(bodyText, {
+          jobId: String(dbCampaignAttachModal?.jdJobId || "").trim(),
+          jdShareMode: String(dbCampaignAttachModal?.jdShareMode || "normal").trim(),
+          introText: fillJdEmailTemplate(
+            getBulkJdOutreachDefinition(dbCampaignAttachModal?.jdOutreachMode).introTemplate,
+            {
+              candidateName: "Sample Candidate",
+              recruiterName: String(getDbCampaignSenderContext(dbCampaignAttachModal?.senderUserId || "")?.name || "Recruiter").trim(),
+              roleLabel: String(dbCampaignAttachModal?.templateName || dbCampaignAttachModal?.campaignName || "").trim(),
+              companyName: String(getDbCampaignSenderContext(dbCampaignAttachModal?.senderUserId || "")?.companyName || "RecruitDesk").trim(),
+              recruiterEmail: String(getDbCampaignSenderContext(dbCampaignAttachModal?.senderUserId || "")?.email || "").trim(),
+              recruiterPhone: String(getDbCampaignSenderContext(dbCampaignAttachModal?.senderUserId || "")?.phone || "").trim()
+            }
+          ),
+          applyLink: extractBulkJdApplyLink(bodyText),
+          attachJdFile: dbCampaignAttachModal?.attachJdFile !== false
+        })
+      : bodyText;
     setDbCampaignAttachModal((current) => ({ ...current, busy: true, busyMode: "sending_sample" }));
     try {
       const result = await api("/company/marketing/test-email", token, "POST", {
         recipientEmail,
         senderUserId: String(dbCampaignAttachModal?.senderUserId || "").trim(),
         subject,
-        bodyText
+        bodyText: sampleBodyText
       });
       setDbCampaignAttachModal((current) => ({
         ...current,

@@ -18589,7 +18589,10 @@ const server = http.createServer(async (req, res) => {
         ? savedSignature
         : buildAutomaticMarketingSignature(senderActor);
       const subject = String(body.subject || "").trim();
-      const bodyText = protectBrevoUnsubscribePlaceholder(sanitizeBrevoEmailHtml(stripMarketingTemplateAttachment(String(body.bodyText || "")).cleanBody).cleanBody.trim());
+      const templateParsed = stripMarketingTemplateAttachment(String(body.bodyText || ""));
+      const runtimeParsed = stripBulkJdRuntimeMetadata(templateParsed.cleanBody);
+      const runtimeMeta = runtimeParsed.metadata;
+      const bodyText = protectBrevoUnsubscribePlaceholder(sanitizeBrevoEmailHtml(runtimeParsed.cleanBody).cleanBody.trim());
       if (!subject || !bodyText) throw new Error("Sample subject and body are required.");
       const sampleProspect = {
         name: "Sample Candidate",
@@ -18619,7 +18622,29 @@ const server = http.createServer(async (req, res) => {
       const html = hasHtmlBody ? renderedBody : `<pre style="font-family:Arial,sans-serif;white-space:pre-wrap;">${escapeHtml(text)}</pre>`;
       const brevoConfig = getBrevoCandidateCampaignConfig();
       if (!brevoConfig.enabled) throw new Error("Brevo campaign sender is not configured on the server.");
-      await sendBrevoCandidateCampaignEmail(brevoConfig, senderActor, { to: recipientEmail, subject: renderedSubject, html, text });
+      const attachments = [];
+      if (runtimeMeta?.attachJdFile && runtimeMeta?.jobId) {
+        if (!docxLib) throw new Error("JD Word attachment is not available on the server yet. Please redeploy and try again.");
+        const jobs = await listCompanyJobs(String(actor.companyId || "").trim(), senderUserId).catch(() => []);
+        const job = (Array.isArray(jobs) ? jobs : []).find((item) => String(item?.id || "").trim() === String(runtimeMeta.jobId || "").trim()) || null;
+        if (!job || !canMarketingSenderShareJob(senderUser, job)) {
+          throw new Error("The selected JD is no longer available for this sender. Choose the JD again and retry.");
+        }
+        const docxBuffer = await buildJobShareDocxBuffer({
+          job,
+          introText: String(runtimeMeta.introText || "").trim(),
+          senderName: String(senderActor.name || "").trim(),
+          applyLink: String(runtimeMeta.applyLink || "").trim(),
+          jdShareMode: String(runtimeMeta.jdShareMode || "normal").trim()
+        });
+        if (!docxBuffer) throw new Error("JD Word attachment could not be generated. Please retry.");
+        attachments.push({
+          filename: `${String(job?.title || "job-description").replace(/[^\w\s.-]+/g, "").slice(0, 80) || "job-description"}.docx`,
+          content: docxBuffer,
+          contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        });
+      }
+      await sendBrevoCandidateCampaignEmail(brevoConfig, senderActor, { to: recipientEmail, subject: renderedSubject, html, text, attachments });
       sendJson(res, 200, { ok: true, result: { sent: true, recipientEmail } });
     } catch (error) {
       sendJson(res, 400, { ok: false, error: String(error?.message || error) });
