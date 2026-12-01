@@ -23352,11 +23352,15 @@ function PortalApp({ token, onLogout }) {
       renderedBodyHtml,
       signatureHtmlBlock ? `<div style="margin-top:16px;">${signatureHtmlBlock}</div>` : ""
     ].filter(Boolean).join("");
+    const applyLinkMatch = String(body || "").match(/href=["']([^"']*\/apply(?:-public)?\/[^"']*)["']/i)
+      || String(body || "").match(/(https?:\/\/[^\s<"']+\/apply(?:-public)?\/[^\s<"']+)/i);
+    const applyLink = String(applyLinkMatch?.[1] || "").replace(/&amp;/g, "&").trim();
     return {
       candidateName: prospect.name,
       senderLabel: senderContext.email ? `${senderContext.name} (${senderContext.email})` : senderContext.name,
       subject: subject || "-",
-      bodyHtml: bodyHtml || "<em>No preview available.</em>"
+      bodyHtml: bodyHtml || "<em>No preview available.</em>",
+      applyLink
     };
   }
 
@@ -34691,6 +34695,17 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                       <strong>Body:</strong>
                       <div className="input-like" style={{ marginTop: 6, minHeight: 180 }} dangerouslySetInnerHTML={{ __html: String(preview.bodyHtml || "") }} />
                     </div>
+                    {dbCampaignAttachModal.contentSource === "jd" ? (
+                      <label className="full" style={{ display: "block", marginTop: 12 }}>
+                        <strong>Recruiter tracking apply link in this email</strong>
+                        <textarea
+                          readOnly
+                          rows={2}
+                          value={preview.applyLink || "Preparing the recruiter-specific link..."}
+                          style={{ marginTop: 6, width: "100%", resize: "vertical" }}
+                        />
+                      </label>
+                    ) : null}
                   </div>
                 );
               })()}
