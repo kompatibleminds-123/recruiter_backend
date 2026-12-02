@@ -4863,17 +4863,22 @@ async function resolveJobShareApplyLinkForActor(actor, job) {
   return sig ? `${applyBase}/apply/${encodeURIComponent(jobId)}?r=${encodeURIComponent(actorId)}&s=${encodeURIComponent(sig)}` : `${applyBase}/apply/${encodeURIComponent(jobId)}`;
 }
 
-function sanitizeApplicantCandidate(candidate = {}) {
+function getApplicantAppliedTimestamp(candidate = {}) {
   const meta = decodeApplicantMetadata(candidate);
-  const appliedAt = String(
+  return String(
     candidate?.applied_at
     || candidate?.appliedAt
     || meta.appliedAt
     || meta.applied_at
-    || candidate?.updated_at
+    || meta.mergedAt
     || candidate?.created_at
     || ""
   ).trim();
+}
+
+function sanitizeApplicantCandidate(candidate = {}) {
+  const meta = decodeApplicantMetadata(candidate);
+  const appliedAt = getApplicantAppliedTimestamp(candidate);
   const applicationSource = String(
     meta.applicationSource
     || meta.application_source
@@ -5317,7 +5322,7 @@ async function getApplicantStatsForUser(user, options = {}) {
   const fetchStatRows = async () => {
     if (!(on && companyId)) return [];
     const query = [
-      "select=id,source,created_at,hidden_from_captured,used_in_assessment,assessment_id,name,email,phone,company,role,location,client_name,jd_title,assigned_to_name,recruiter_name",
+      "select=id,source,created_at,updated_at,raw_note,hidden_from_captured,used_in_assessment,assessment_id,name,email,phone,company,role,location,client_name,jd_title,assigned_to_name,recruiter_name",
       ...buildBaseQueryParts(),
       "limit=5000"
     ].join("&");
@@ -5339,7 +5344,7 @@ async function getApplicantStatsForUser(user, options = {}) {
     const inactive = pool.filter((item) => item?.hidden_from_captured === true).length;
     const total = pool.length;
     const active = Math.max(0, total - converted - inactive);
-    const today = pool.filter((item) => String(item?.created_at || "").slice(0, 10) === todayKey).length;
+    const today = pool.filter((item) => getApplicantAppliedTimestamp(item).slice(0, 10) === todayKey).length;
     return { today, total, active, inactive, converted };
   }
 
@@ -5350,7 +5355,7 @@ async function getApplicantStatsForUser(user, options = {}) {
   const inactive = pool.filter((item) => Boolean(item?.hidden_from_captured)).length;
   const total = pool.length;
   const active = Math.max(0, total - converted - inactive);
-  const today = pool.filter((item) => String(item?.created_at || "").slice(0, 10) === todayKey).length;
+  const today = pool.filter((item) => getApplicantAppliedTimestamp(item).slice(0, 10) === todayKey).length;
   return { today, total, active, inactive, converted };
 }
 
