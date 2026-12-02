@@ -4865,6 +4865,15 @@ async function resolveJobShareApplyLinkForActor(actor, job) {
 
 function sanitizeApplicantCandidate(candidate = {}) {
   const meta = decodeApplicantMetadata(candidate);
+  const appliedAt = String(
+    candidate?.applied_at
+    || candidate?.appliedAt
+    || meta.appliedAt
+    || meta.applied_at
+    || candidate?.updated_at
+    || candidate?.created_at
+    || ""
+  ).trim();
   const applicationSource = String(
     meta.applicationSource
     || meta.application_source
@@ -4918,6 +4927,8 @@ function sanitizeApplicantCandidate(candidate = {}) {
     assigned_by_user_id: String(candidate?.assigned_by_user_id || "").trim(),
     assignedAt: String(candidate?.assigned_at || "").trim(),
     assigned_at: String(candidate?.assigned_at || "").trim(),
+    appliedAt,
+    applied_at: appliedAt,
     appliedToo,
     applied_too: appliedToo,
     applicationSource,
@@ -5218,9 +5229,9 @@ async function listApplicantsForUser(user, options = {}) {
       baseFilterParts.push("assessment_id=is.null");
     }
     const identityQueryParts = baseFilterParts.map((part) => String(part || "").startsWith("select=")
-      ? "select=id,email,phone,created_at"
+      ? "select=id,email,phone,created_at,updated_at"
       : part);
-    identityQueryParts.push("order=created_at.desc");
+    identityQueryParts.push("order=updated_at.desc,created_at.desc");
     const identityRows = await supabaseTableFetchAll(
       "candidates",
       `?${identityQueryParts.join("&")}`,
@@ -7887,6 +7898,7 @@ async function ingestApplicantSubmissionUnlocked(body, req, options = {}) {
   const parseStatus = hasSubmittedCv ? "submitted_with_cv_pending" : "submitted_without_cv";
 
   const merged = mergeApplicantCandidateFields(parsed, normalized, payload);
+  const applicationTimestamp = new Date().toISOString();
   const metadata = {
     type: allowGeneralProfile ? "website_general_profile" : "website_apply",
     parseStatus,
@@ -7913,6 +7925,8 @@ async function ingestApplicantSubmissionUnlocked(body, req, options = {}) {
     } : {}),
     jobId: payload.jobId,
     jobPageUrl: payload.jobPageUrl,
+    appliedAt: applicationTimestamp,
+    applied_at: applicationTimestamp,
     screeningAnswers: payload.screeningAnswers,
     customFields: payload.customFields || {},
     applicantState: "new"
@@ -8059,6 +8073,8 @@ async function ingestApplicantSubmissionUnlocked(body, req, options = {}) {
       applied_too: true,
       applicationSource: appliedSource,
       application_source: appliedSource,
+      appliedAt: applicationTimestamp,
+      applied_at: applicationTimestamp,
       originalSource: String(existingMeta?.originalSource || existing?.source || "").trim() || undefined,
       originalCapturedByUserId: String(existingMeta?.originalCapturedByUserId || existing?.recruiter_id || "").trim() || undefined,
       originalCapturedByName: String(existingMeta?.originalCapturedByName || existing?.recruiter_name || "").trim() || undefined,
@@ -8069,7 +8085,7 @@ async function ingestApplicantSubmissionUnlocked(body, req, options = {}) {
         ? { submittedAt: new Date().toISOString(), fields: reviewChanges }
         : (existingMeta?.candidateDetailReview || undefined),
       mergedFrom: "website_apply_duplicate",
-      mergedAt: new Date().toISOString()
+      mergedAt: applicationTimestamp
     };
     nextMeta.searchDocV1 = deriveCandidateSearchDocV1FromParts({
       candidate: {

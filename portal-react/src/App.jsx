@@ -1620,6 +1620,16 @@ function normalizeApplicantVisibleRow(item = {}) {
   const linkedin = String(item.linkedin || item.linkedinUrl || item.linkedin_url || "").trim();
   const relevantExperience = String(item.relevantExperience || item.relevant_experience || "").trim();
   const createdAt = String(item.createdAt || item.created_at || "").trim();
+  const updatedAt = String(item.updatedAt || item.updated_at || "").trim();
+  const appliedAt = String(
+    item.appliedAt
+    || item.applied_at
+    || meta.appliedAt
+    || meta.applied_at
+    || updatedAt
+    || createdAt
+    || ""
+  ).trim();
   const assignedAt = String(item.assignedAt || item.assigned_at || createdAt || "").trim();
   const hiddenFromCaptured = toBooleanLike(item.hidden_from_captured) || toBooleanLike(item.hiddenFromCaptured);
   const appliedToo = Boolean(
@@ -1662,6 +1672,10 @@ function normalizeApplicantVisibleRow(item = {}) {
     relevant_experience: relevantExperience,
     createdAt,
     created_at: String(item.created_at || createdAt || "").trim(),
+    updatedAt,
+    updated_at: String(item.updated_at || updatedAt || "").trim(),
+    appliedAt,
+    applied_at: appliedAt,
     assignedAt,
     assigned_at: String(item.assigned_at || assignedAt || "").trim(),
     sourcePlatform,
@@ -3211,7 +3225,7 @@ function sortApplicantsForList(items = [], sortBy = "created") {
   const sortMode = String(sortBy || "created").trim().toLowerCase();
   const primaryKeys = sortMode === "updated"
     ? ["updatedAt", "updated_at", "assigned_at", "assignedAt", "last_contact_at", "lastContactAt", "createdAt", "created_at"]
-    : ["createdAt", "created_at", "appliedAt", "applied_at"];
+    : ["appliedAt", "applied_at", "updatedAt", "updated_at", "createdAt", "created_at"];
   return (Array.isArray(items) ? items : []).slice().sort((a, b) => {
     const aTime = Date.parse(String(primaryKeys.map((key) => a?.[key]).find((value) => String(value || "").trim()) || ""));
     const bTime = Date.parse(String(primaryKeys.map((key) => b?.[key]).find((value) => String(value || "").trim()) || ""));
@@ -12205,7 +12219,10 @@ function PortalApp({ token, onLogout }) {
     || (state.candidates || []).find((item) => String(item.id) === String(notesCandidateId))
     || null;
   const notesCandidate = notesCandidateLive || notesCandidateSnapshot || null;
-  const attemptsCandidate = (state.candidates || []).find((item) => String(item.id) === String(attemptsCandidateId)) || null;
+  const attemptsCandidate = (state.applicantListItems || []).find((item) => String(item.id) === String(attemptsCandidateId))
+    || (state.applicants || []).find((item) => String(item.id) === String(attemptsCandidateId))
+    || (state.candidates || []).find((item) => String(item.id) === String(attemptsCandidateId))
+    || null;
   const assessmentStatusItem = assessmentStatusItemSnapshot
     || (Array.isArray(assessmentListItems) ? assessmentListItems.find((item) => String(item.id) === String(assessmentStatusId)) : null)
     || (Array.isArray(state.assessments) ? state.assessments.find((item) => String(item.id) === String(assessmentStatusId)) : null)
@@ -19840,7 +19857,9 @@ function PortalApp({ token, onLogout }) {
         return {
           ...current,
           candidates: applyPatch(current.candidates),
-          databaseCandidates: applyPatch(current.databaseCandidates)
+          databaseCandidates: applyPatch(current.databaseCandidates),
+          applicants: applyPatch(current.applicants),
+          applicantListItems: applyPatch(current.applicantListItems)
         };
       });
       if (String(location?.pathname || "").trim() === "/captured-notes") {
