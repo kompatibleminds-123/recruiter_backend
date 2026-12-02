@@ -5917,7 +5917,7 @@ async function fetchCandidatesByIdsForCompany(companyId, candidateIds = []) {
     const chunk = ids.slice(index, index + 150);
     if (!chunk.length) continue;
     const query = [
-      "select=id,company_id,name,role,current_company,current_designation,total_experience,current_ctc,expected_ctc,notice_period,location,highest_education,client_name,jd_title,assigned_to_name,assigned_to_user_id,recruiter_name,recruiter_id,source,hidden_from_captured,last_contact_outcome,recruiter_context_notes,other_pointers,draft_payload,email_id,phone_number,gender",
+      "select=id,company_id,name,candidate_name,email,email_id,phone,phone_number,role,current_designation,current_company,company,total_experience,current_ctc,expected_ctc,notice_period,location,highest_education,client_name,jd_title,assigned_to_name,assigned_to_user_id,recruiter_name,recruiter_id,source,hidden_from_captured,last_contact_outcome,recruiter_context_notes,other_pointers,draft_payload,gender",
       `company_id=eq.${encodeURIComponent(safeCompanyId)}`,
       `id=in.(${chunk.map((id) => encodeURIComponent(id)).join(",")})`,
       `limit=${chunk.length}`
@@ -19209,14 +19209,16 @@ const server = http.createServer(async (req, res) => {
       const normalized = picked
         .map((item) => ({
           candidateId: String(item?.id || "").trim(),
-          name: String(item?.name || item?.candidateName || "").trim(),
+          name: String(item?.name || item?.candidate_name || item?.candidateName || "").trim(),
           email: normalizeMarketingEmail(item?.email || item?.email_id || ""),
           phone: String(item?.phone || item?.phone_number || item?.phoneNumber || "").trim(),
           company_name: String(item?.company || item?.current_company || item?.currentCompany || "").trim(),
           designation: String(item?.role || item?.current_designation || item?.currentDesignation || item?.jd_title || item?.jdTitle || "").trim()
         }))
         .filter((item) => item.name && item.email);
-      if (!normalized.length) throw new Error("No valid candidates found (name + email required).");
+      if (!normalized.length) {
+        throw new Error(`No valid candidates found (name + email required). Selected: ${uniqueCandidateIds.length}; found: ${picked.length}.`);
+      }
 
       const now = toIsoNow();
       const emailKeys = Array.from(new Set(normalized.map((item) => String(item.email || "").toLowerCase())));

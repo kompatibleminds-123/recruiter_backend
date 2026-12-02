@@ -23567,12 +23567,16 @@ function PortalApp({ token, onLogout }) {
       return;
     }
     const result = await api(`/company/marketing/campaigns/${encodeURIComponent(selectedCampaignId)}/attach-candidates`, token, "POST", { candidateIds });
+    const validCount = Number(result?.valid || 0);
     const linked = Number(result?.campaignLinked || 0);
     const created = Number(result?.createdCampaignOnlyProspects || 0);
     const reused = Number(result?.reusedExistingProspects || 0);
     const attachProspectIds = Array.isArray(result?.attachProspectIds)
       ? result.attachProspectIds.map((id) => String(id || "").trim()).filter(Boolean)
       : [];
+    if (validCount !== confirmationCount || attachProspectIds.length !== confirmationCount) {
+      throw new Error(`Recipients were not attached. Selected: ${confirmationCount}; valid: ${validCount}; attached: ${attachProspectIds.length}. No email was sent.`);
+    }
     if (attachProspectIds.length) {
       await api(`/company/marketing/campaigns/${encodeURIComponent(selectedCampaignId)}/prospects`, token, "POST", {
         prospectIds: attachProspectIds
@@ -34789,8 +34793,15 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
               ).trim()) ? (
               <button
                 onClick={() => void confirmAttachCurrentDatabasePageToCampaign().catch((error) => {
-                  setStatus("workspace", String(error?.message || error || "Failed to attach candidates."), "error");
-                  setDbCampaignAttachModal((current) => ({ ...current, busy: false, busyMode: "" }));
+                  const message = String(error?.message || error || "Failed to attach candidates.");
+                  setStatus("workspace", message, "error");
+                  setDbCampaignAttachModal((current) => ({
+                    ...current,
+                    busy: false,
+                    busyMode: "",
+                    sendStatus: `Campaign was not sent: ${message}`,
+                    sendStatusKind: "error"
+                  }));
                 })}
                 disabled={dbCampaignAttachModal.busy || Boolean(dbCampaignAttachModal.sendStatus) || !String(dbCampaignAttachModal.campaignName || "").trim() || !String(dbCampaignAttachModal.templateSubject || "").trim() || !String(dbCampaignAttachModal.templateBodyText || "").trim() || (dbCampaignAttachModal.contentSource === "jd" && !String(dbCampaignAttachModal.jdJobId || "").trim())}
               >
