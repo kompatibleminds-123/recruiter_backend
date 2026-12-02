@@ -9485,7 +9485,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
       if (action === "pause") setOk("Campaign queue paused. No remaining recipients will be sent.");
       else if (action === "resume") setOk("Campaign queue resumed.");
       else if (action === "send") setOk(`${Number(result?.recipientCount || 0)} queued recipient(s) sent now. Any remaining recipients stay queued.`);
-      else if (action === "batch") setOk(`${Number(result?.sent || 0)} JD email(s) sent now. Any remainder stays queued only if today's company limit is reached.`);
+      else if (action === "batch") setOk(result?.accepted ? "JD delivery has started in the background. Refresh shortly to see sent and remaining counts." : `${Number(result?.sent || 0)} JD email(s) sent now. Any remainder stays queued only if today's company limit is reached.`);
       else setOk(`${Number(result?.cancelled || 0)} remaining recipient(s) cancelled. Sent emails were not changed.`);
     } catch (error) {
       setErr(error);
@@ -23594,9 +23594,12 @@ function PortalApp({ token, onLogout }) {
     const immediateJdSend = isJdMode && backgroundQueue && queuedCount > 0 && scheduledTodayCount > 0
       ? await api(`/company/marketing/campaigns/${encodeURIComponent(selectedCampaignId)}/send-queued-batch`, token, "POST", { sendAll: true })
       : null;
+    const backgroundDeliveryStarted = Boolean(immediateJdSend?.accepted);
     const immediatelySentCount = Number(immediateJdSend?.sent || 0);
     const remainingCount = Math.max(0, queuedCount - immediatelySentCount);
-    const deliveryMessage = immediateJdSend
+    const deliveryMessage = backgroundDeliveryStarted
+      ? `Campaign created. Selected: ${confirmationCount} | Attached: ${attachProspectIds.length} | JD delivery started in the background. Refresh Campaigns shortly for sent and remaining counts.`
+      : immediateJdSend
       ? `Campaign created. Selected: ${confirmationCount} | Attached: ${attachProspectIds.length} | Sent now: ${immediatelySentCount}${remainingCount ? ` | Queued: ${remainingCount}` : " | Nothing queued"}.`
       : backgroundQueue
       ? `Campaign created. Selected: ${confirmationCount} | Attached: ${attachProspectIds.length} | Sent now: 0 | Queued: ${queuedCount}.`

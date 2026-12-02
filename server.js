@@ -215,6 +215,7 @@ const ROOT_PUBLIC_DIR = path.join(__dirname, "public");
 const BRANDED_CV_RESPONSE_CACHE_TTL_MS = 1000 * 60 * 10;
 const BRANDED_CV_RESPONSE_CACHE_MAX_ENTRIES = 30;
 const BRANDED_CV_RESPONSE_CACHE = new Map();
+const MARKETING_QUEUE_RUNS = new Map();
 const MONTH_INDEX = {
   jan: 0,
   feb: 1,
@@ -6131,6 +6132,7 @@ function isKompatibleMindsMarketingEmail(value = "") {
 }
 
 const BREVO_UNSUBSCRIBE_PLACEHOLDER_TOKEN = "__RECRUITDESK_BREVO_UNSUBSCRIBE__";
+const MARKETING_UNSUBSCRIBE_PREVIEW_URL = "https://kompatibleminds.com/contact-us/";
 const BREVO_CONTACT_PLACEHOLDER_TOKENS = {
   name: "__RECRUITDESK_BREVO_NAME__",
   firstName: "__RECRUITDESK_BREVO_FIRST_NAME__",
@@ -6328,7 +6330,7 @@ async function sendBrevoTransactionalCampaign(config, senderActor = {}, template
       senderPhone: String(senderActor?.phone || senderActor?.mobile || "").trim(),
       senderCompany: String(senderActor?.company_name || senderActor?.companyName || "Kompatible Minds").trim()
     }), signature?.html || "");
-    const renderedBody = restoreBrevoUnsubscribePlaceholder(renderedBodyWithSignature, "#");
+    const renderedBody = restoreBrevoUnsubscribePlaceholder(renderedBodyWithSignature, MARKETING_UNSUBSCRIBE_PREVIEW_URL);
     const hasHtmlBody = /<[^>]+>/.test(renderedBody);
     const text = hasHtmlBody ? stripHtmlForText(renderedBody) : renderedBody;
     const html = hasHtmlBody ? renderedBody : `<pre style="font-family:Arial,sans-serif;white-space:pre-wrap;line-height:1.55;">${escapeHtml(text)}</pre>`;
@@ -7188,7 +7190,7 @@ async function processMarketingWorkerTickForActor(actor, options = {}) {
         senderPhone: String(senderActor?.phone || senderActor?.mobile || "").trim(),
         senderCompany: String(senderActor?.company_name || senderActor?.companyName || "").trim()
       }), signature.html || "");
-      const renderedBody = restoreBrevoUnsubscribePlaceholder(renderedBodyWithSignature, "#");
+      const renderedBody = restoreBrevoUnsubscribePlaceholder(renderedBodyWithSignature, MARKETING_UNSUBSCRIBE_PREVIEW_URL);
       const hasHtmlBody = /<[^>]+>/.test(renderedBody);
       const textBase = hasHtmlBody ? stripHtmlForText(renderedBody) : renderedBody;
       const htmlBase = hasHtmlBody
@@ -7298,6 +7300,20 @@ async function processMarketingWorkerTickForActor(actor, options = {}) {
     }
   }
   return { sent, failed };
+}
+
+function startMarketingQueueRun(actor, campaignId, batchPerCampaign) {
+  const key = `${String(actor?.companyId || "").trim()}:${String(campaignId || "").trim()}`;
+  if (!key || MARKETING_QUEUE_RUNS.has(key)) return false;
+  const run = processMarketingWorkerTickForActor(actor, { campaignId, batchPerCampaign })
+    .catch((error) => {
+      console.error("[marketing-queue] run failed", String(error?.message || error || "Unknown error"));
+    })
+    .finally(() => {
+      MARKETING_QUEUE_RUNS.delete(key);
+    });
+  MARKETING_QUEUE_RUNS.set(key, run);
+  return true;
 }
 
 async function supabaseTableFetch(tableName, query = "", options = {}) {
@@ -18627,7 +18643,7 @@ const server = http.createServer(async (req, res) => {
         senderPhone: "",
         senderCompany: "Kompatible Minds"
       }), signature.html || "");
-      const renderedBody = restoreBrevoUnsubscribePlaceholder(renderedBodyWithSignature, "#");
+      const renderedBody = restoreBrevoUnsubscribePlaceholder(renderedBodyWithSignature, MARKETING_UNSUBSCRIBE_PREVIEW_URL);
       const hasHtmlBody = /<[^>]+>/.test(renderedBody);
       const textBase = hasHtmlBody ? stripHtmlForText(renderedBody) : renderedBody;
       const text = signature.text ? `${textBase}\n\n${signature.text}` : textBase;
@@ -19554,7 +19570,7 @@ const server = http.createServer(async (req, res) => {
         senderEmail: String(actor?.email || "").trim(),
         senderPhone: String(actor?.phone || actor?.mobile || "").trim(),
         senderCompany: String(actor?.company_name || actor?.companyName || "").trim()
-      }), "#");
+      }), MARKETING_UNSUBSCRIBE_PREVIEW_URL);
       const isHtml = /<[^>]+>/.test(renderedBody);
       sendJson(res, 200, {
         ok: true,
@@ -19693,8 +19709,8 @@ const server = http.createServer(async (req, res) => {
       const batchSize = sendAll
         ? getBrevoCandidateCampaignConfig().dailyCap
         : 50;
-      const result = await processMarketingWorkerTickForActor(actor, { campaignId, batchPerCampaign: batchSize });
-      sendJson(res, 200, { ok: true, result: { sent: Number(result?.sent || 0), failed: Number(result?.failed || 0), batchSize, sendAll } });
+      const started = startMarketingQueueRun(actor, campaignId, batchSize);
+      sendJson(res, 202, { ok: true, result: { accepted: true, started, batchSize, sendAll } });
     } catch (error) {
       sendJson(res, 400, { ok: false, error: String(error?.message || error) });
     }
