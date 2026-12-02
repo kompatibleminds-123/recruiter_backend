@@ -10537,6 +10537,8 @@ function PortalApp({ token, onLogout }) {
     testRecipientEmail: "",
     testStatus: "",
     testStatusKind: "",
+    sendStatus: "",
+    sendStatusKind: "",
     campaignName: "",
     templateName: "",
     templateTag: "",
@@ -23589,18 +23591,21 @@ function PortalApp({ token, onLogout }) {
       : null;
     const immediatelySentCount = Number(immediateJdSend?.sent || 0);
     const remainingCount = Math.max(0, queuedCount - immediatelySentCount);
-    setStatus(
-      "workspace",
-      immediateJdSend
-        ? `${immediatelySentCount} of ${totalRecipients} JD email(s) were sent now. ${remainingCount ? `${remainingCount} remain queued because today's company limit has been reached.` : "All selected JD emails have been initiated."}`
-        : backgroundQueue
-        ? `${totalRecipients} recipients added to one campaign: ${scheduledTodayCount} fit within today's allowance${queuedCount ? ` and ${queuedCount} remain for later` : ""}. Daily limit: ${dailyCap}. ${isJdMode ? "Open Marketing > Candidate campaigns and click Send all queued when today's allowance is available." : "Open Marketing > Candidate campaigns and click Send remaining now when you are ready."}`
-        : isTransactionalJdSend
-        ? `JD email with Word attachment sent to ${recipientCount} recipients. Track delivery in RecruitDesk or Brevo Transactional logs.`
-        : `Brevo campaign created and sent to ${recipientCount} recipients. You can now track it in Brevo Marketing Campaigns.`,
-      "ok"
-    );
-    setDbCampaignAttachModal(createEmptyDbCampaignAttachModal());
+    const deliveryMessage = immediateJdSend
+      ? `Campaign created. Selected: ${confirmationCount} | Attached: ${attachProspectIds.length} | Sent now: ${immediatelySentCount}${remainingCount ? ` | Queued: ${remainingCount}` : " | Nothing queued"}.`
+      : backgroundQueue
+      ? `Campaign created. Selected: ${confirmationCount} | Attached: ${attachProspectIds.length} | Sent now: 0 | Queued: ${queuedCount}.`
+      : isTransactionalJdSend
+      ? `Campaign created. Selected: ${confirmationCount} | Sent now: ${recipientCount} | Nothing queued.`
+      : `Brevo campaign created. Selected: ${confirmationCount} | Sent now: ${recipientCount} | Nothing queued.`;
+    setStatus("workspace", deliveryMessage, "ok");
+    setDbCampaignAttachModal((current) => ({
+      ...current,
+      busy: false,
+      busyMode: "",
+      sendStatus: deliveryMessage,
+      sendStatusKind: "ok"
+    }));
   }
 
   function downloadCandidateSmartChipRows(chipId) {
@@ -34697,6 +34702,11 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                   {dbCampaignAttachModal.testStatus}
                 </div>
               ) : null}
+              {dbCampaignAttachModal.sendStatus ? (
+                <div className={`status ${dbCampaignAttachModal.sendStatusKind || ""} full-span`}>
+                  {dbCampaignAttachModal.sendStatus}
+                </div>
+              ) : null}
               <p className="muted full-span">
                 {dbCampaignAttachModal.contentSource === "jd"
                   ? "JD mode auto-builds subject and body from the admin JD-share template, includes full JD text, and lets you choose normal or anonymous JD sharing."
@@ -34782,9 +34792,9 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                   setStatus("workspace", String(error?.message || error || "Failed to attach candidates."), "error");
                   setDbCampaignAttachModal((current) => ({ ...current, busy: false, busyMode: "" }));
                 })}
-                disabled={dbCampaignAttachModal.busy || !String(dbCampaignAttachModal.campaignName || "").trim() || !String(dbCampaignAttachModal.templateSubject || "").trim() || !String(dbCampaignAttachModal.templateBodyText || "").trim() || (dbCampaignAttachModal.contentSource === "jd" && !String(dbCampaignAttachModal.jdJobId || "").trim())}
+                disabled={dbCampaignAttachModal.busy || Boolean(dbCampaignAttachModal.sendStatus) || !String(dbCampaignAttachModal.campaignName || "").trim() || !String(dbCampaignAttachModal.templateSubject || "").trim() || !String(dbCampaignAttachModal.templateBodyText || "").trim() || (dbCampaignAttachModal.contentSource === "jd" && !String(dbCampaignAttachModal.jdJobId || "").trim())}
               >
-                {dbCampaignAttachModal.busy && dbCampaignAttachModal.busyMode === "sending" ? "Creating campaign..." : "Create Brevo campaign & send"}
+                {dbCampaignAttachModal.busy && dbCampaignAttachModal.busyMode === "sending" ? "Creating campaign..." : (dbCampaignAttachModal.sendStatus ? "Campaign created" : "Create Brevo campaign & send")}
               </button>
               ) : null}
             </div>
