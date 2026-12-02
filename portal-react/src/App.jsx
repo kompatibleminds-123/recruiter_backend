@@ -7162,7 +7162,9 @@ function NewDraftModal({
   onImportSheet,
   importBusy = false,
   busyMessage = "",
-  onOpenSheetImportPreview
+  onOpenSheetImportPreview,
+  duplicateCandidate = null,
+  onDismissDuplicate
 }) {
   if (!open) return null;
   const isAdmin = String(currentUser?.role || "").toLowerCase() === "admin";
@@ -7180,11 +7182,27 @@ function NewDraftModal({
       : educationLow
         ? "Review education"
         : "";
+  const duplicateRecord = duplicateCandidate?.existing && typeof duplicateCandidate.existing === "object"
+    ? duplicateCandidate.existing
+    : null;
+  const duplicateAssignee = String(duplicateRecord?.assigned_to_name || duplicateRecord?.assignedToName || duplicateRecord?.recruiter_name || "Unassigned").trim() || "Unassigned";
+  const duplicateCapturer = String(duplicateRecord?.recruiter_name || duplicateRecord?.recruiterName || "Not available").trim() || "Not available";
   return (
     <div className="overlay" onClick={onClose}>
       <div className="overlay-card" onClick={(e) => e.stopPropagation()}>
         <h3>Create Draft</h3>
         <p className="muted">{isCvMode ? "Review parsed CV sections, edit fields if needed, then save draft." : "Add minimal details to create a draft without parsing."}</p>
+        {duplicateRecord ? (
+          <div className="status error" role="alert" style={{ marginBottom: 12 }}>
+            <strong>Candidate already exists</strong>
+            <div>No new draft was created.</div>
+            <div>Assigned to: {duplicateAssignee}</div>
+            <div>Captured by: {duplicateCapturer}</div>
+            <div className="button-row" style={{ marginTop: 8 }}>
+              <button type="button" className="ghost-btn" onClick={onDismissDuplicate}>Close</button>
+            </div>
+          </div>
+        ) : null}
         {importBusy ? (
           <div className="parse-progress-banner" role="status" aria-live="polite">
             <span className="parse-progress-spinner" aria-hidden="true" />
@@ -7316,7 +7334,7 @@ function NewDraftModal({
           <label className="full"><span>Notes</span><textarea value={form.notes} onChange={(e) => onChange("notes", e.target.value)} /></label>
         </div>
         <div className="button-row">
-          <button onClick={onSave} disabled={importBusy}>{importBusy ? String(busyMessage || "Working...") : "Save draft"}</button>
+          <button onClick={onSave} disabled={importBusy || Boolean(duplicateRecord)}>{importBusy ? String(busyMessage || "Working...") : (duplicateRecord ? "Duplicate found" : "Save draft")}</button>
           <button className="ghost-btn" onClick={onClose} disabled={importBusy}>Cancel</button>
         </div>
       </div>
@@ -11669,6 +11687,7 @@ function PortalApp({ token, onLogout }) {
   }
   const [newDraftOpen, setNewDraftOpen] = useState(false);
   const [newDraftMode, setNewDraftMode] = useState("manual");
+  const [newDraftDuplicate, setNewDraftDuplicate] = useState(null);
   const [newDraftForm, setNewDraftForm] = useState({
     assigned_to_user_id: "",
     name: "",
@@ -11692,6 +11711,7 @@ function PortalApp({ token, onLogout }) {
   const [newDraftCvParsePreview, setNewDraftCvParsePreview] = useState(null);
   const [newDraftCvParsedPatch, setNewDraftCvParsedPatch] = useState(null);
   const resetNewDraftForm = useCallback(() => {
+    setNewDraftDuplicate(null);
     setNewDraftForm({
       assigned_to_user_id: "",
       name: "",
@@ -19372,6 +19392,16 @@ function PortalApp({ token, onLogout }) {
             };
           });
         }
+      }
+      if (response?.duplicate) {
+        setNewDraftDuplicate({
+          existing: response?.existingBeforeAction && typeof response.existingBeforeAction === "object"
+            ? response.existingBeforeAction
+            : saved
+        });
+        setStatus("captured", "Duplicate found. No new draft was created; the existing candidate details are shown in the draft window.", "error");
+        void refreshCandidateStatsAfterMutation("captured").catch(() => {});
+        return;
       }
       setNewDraftOpen(false);
       resetNewDraftForm();
@@ -34049,7 +34079,10 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
         users={state.users}
         jobs={state.jobs}
         currentUser={state.user}
-        onChange={(key, value) => setNewDraftForm((current) => ({ ...current, [key]: value }))}
+        onChange={(key, value) => {
+          setNewDraftDuplicate(null);
+          setNewDraftForm((current) => ({ ...current, [key]: value }));
+        }}
         onApplyCvValues={() => {
           if (!newDraftCvParsedPatch || typeof newDraftCvParsedPatch !== "object") return;
           applyNewDraftAutofillPatch(newDraftCvParsedPatch);
@@ -34063,6 +34096,8 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
         importBusy={newDraftImportBusy}
         busyMessage={newDraftBusyMessage}
         onOpenSheetImportPreview={() => setNewDraftSheetPreviewOpen(true)}
+        duplicateCandidate={newDraftDuplicate}
+        onDismissDuplicate={() => { setNewDraftOpen(false); setNewDraftMode("manual"); resetNewDraftForm(); }}
       />
       <NewDraftSheetImportPreviewModal
         open={newDraftSheetPreviewOpen}
