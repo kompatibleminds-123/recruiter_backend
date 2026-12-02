@@ -7200,7 +7200,11 @@ function NewDraftModal({
             <div>Assigned to: {duplicateAssignee}</div>
             <div>Captured by: {duplicateCapturer}</div>
             <div className="button-row" style={{ marginTop: 8 }}>
-              <button type="button" className="ghost-btn" onClick={onDismissDuplicate}>Close</button>
+              <button type="button" className="ghost-btn" onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onDismissDuplicate();
+              }}>Continue to reassign</button>
             </div>
           </div>
         ) : null}
@@ -8138,12 +8142,12 @@ function CandidateProfileModal({ open, candidate, loading = false, onClose, onOp
 
           {candidateDetailReviewFields.length ? (
             <div className="candidate-sheet__section">
-              <div className="candidate-sheet__section-title">Candidate detail review</div>
+              <div className="candidate-sheet__section-title">Candidate application snapshot</div>
               <div className="candidate-sheet__rows">
                 {candidateDetailReviewFields.map((field, index) => (
                   <div className="candidate-sheet__row" key={`${field.label || "field"}-${index}`}>
-                    <div className="candidate-sheet__label">{field.label || "Field"}</div>
-                    <div className="candidate-sheet__value">Current: {String(field.existing || "-")} | Submitted: {String(field.submitted || "-")}</div>
+                    <div className="candidate-sheet__label">{field.label || "Field"}{field.changed ? " (changed)" : ""}</div>
+                    <div className="candidate-sheet__value">Saved: {String(field.existing || "-")} | Applied: {String(field.submitted || "-")}</div>
                   </div>
                 ))}
               </div>

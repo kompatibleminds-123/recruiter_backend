@@ -8049,25 +8049,31 @@ async function ingestApplicantSubmissionUnlocked(body, req, options = {}) {
     const existingIsInbound = ["website_apply", "hosted_apply", "website_general_profile"].includes(existingSource);
     const existingConverted = Boolean(existing?.used_in_assessment) || Boolean(String(existing?.assessment_id || existing?.assessmentId || "").trim());
     const shouldMoveToApplied = isApplyLinkSource && !existingConverted;
+    const existingDraft = normalizeJsonObjectInput(existing?.draft_payload || existing?.draftPayload);
     const reviewFields = [
-      ["Name", "name"],
-      ["Email", "email"],
-      ["Phone", "phone"],
-      ["LinkedIn", "linkedin"],
-      ["Location", "location"],
-      ["Company", "company"],
-      ["Role", "role"],
-      ["Experience", "experience"],
-      ["Highest education", "highest_education"],
-      ["Current CTC", "current_ctc"],
-      ["Expected CTC", "expected_ctc"],
-      ["Notice period", "notice_period"]
+      ["Name", "name", "candidateName"],
+      ["Email", "email", "emailId"],
+      ["Phone", "phone", "phoneNumber"],
+      ["LinkedIn", "linkedin", "linkedin"],
+      ["Location", "location", "location"],
+      ["Company", "company", "currentCompany"],
+      ["Role", "role", "currentDesignation"],
+      ["Experience", "experience", "totalExperience"],
+      ["Highest education", "highest_education", "highestEducation"],
+      ["Current CTC", "current_ctc", "currentCtc"],
+      ["Expected CTC", "expected_ctc", "expectedCtc"],
+      ["Notice period", "notice_period", "noticePeriod"]
     ];
-    const reviewChanges = reviewFields.reduce((changes, [label, key]) => {
-      const previous = String(existing?.[key] || "").trim();
+    const reviewChanges = reviewFields.reduce((changes, [label, key, draftKey]) => {
+      const previous = String(existing?.[key] || existingDraft?.[draftKey] || "").trim();
       const submitted = String(merged?.[key] || "").trim();
-      if (previous && submitted && previous.toLowerCase() !== submitted.toLowerCase()) {
-        changes[key] = { label, existing: previous, submitted };
+      if (previous || submitted) {
+        changes[key] = {
+          label,
+          existing: previous,
+          submitted,
+          changed: Boolean(previous && submitted && previous.toLowerCase() !== submitted.toLowerCase())
+        };
       }
       return changes;
     }, {});
@@ -8090,9 +8096,10 @@ async function ingestApplicantSubmissionUnlocked(body, req, options = {}) {
       originalAssignedToUserId: String(existingMeta?.originalAssignedToUserId || existing?.assigned_to_user_id || existing?.recruiter_id || "").trim() || undefined,
       originalAssignedToName: String(existingMeta?.originalAssignedToName || existing?.assigned_to_name || existing?.recruiter_name || "").trim() || undefined,
       movedFromCapturedToApplied: Boolean(existingMeta?.movedFromCapturedToApplied || (shouldMoveToApplied && !existingIsInbound)),
-      candidateDetailReview: Object.keys(reviewChanges).length
-        ? { submittedAt: new Date().toISOString(), fields: reviewChanges }
-        : (existingMeta?.candidateDetailReview || undefined),
+      candidateDetailReview: {
+        submittedAt: applicationTimestamp,
+        fields: reviewChanges
+      },
       mergedFrom: "website_apply_duplicate",
       mergedAt: applicationTimestamp
     };
