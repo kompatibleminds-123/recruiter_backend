@@ -19237,14 +19237,10 @@ const server = http.createServer(async (req, res) => {
       }
 
       const createPayload = [];
-      const attachProspectIds = [];
-      let reusedExisting = 0;
       normalized.forEach((row) => {
         const key = String(row.email || "").toLowerCase();
         const existing = existingByEmail.get(key);
         if (existing?.id) {
-          attachProspectIds.push(String(existing.id || "").trim());
-          reusedExisting += 1;
           return;
         }
         const prospectId = crypto.randomUUID();
@@ -19266,18 +19262,34 @@ const server = http.createServer(async (req, res) => {
           created_at: now,
           updated_at: now
         });
-        attachProspectIds.push(prospectId);
       });
 
+      let createdCampaignOnlyProspects = 0;
       if (createPayload.length) {
-        await supabaseTableFetch("marketing_prospects", "?select=id", {
+        const inserted = await supabaseTableFetch("marketing_prospects", "?on_conflict=company_id,email&select=id,email", {
           method: "POST",
           body: createPayload,
-          prefer: "resolution=merge-duplicates,return=minimal"
+          prefer: "resolution=ignore-duplicates,return=representation"
         });
+        createdCampaignOnlyProspects = Array.isArray(inserted) ? inserted.length : 0;
       }
 
+      const resolvedRows = await supabaseTableFetch(
+        "marketing_prospects",
+        `?select=id,email&company_id=eq.${companyId}&limit=5000`
+      );
+      const resolvedByEmail = new Map();
+      (Array.isArray(resolvedRows) ? resolvedRows : []).forEach((row) => {
+        const key = normalizeMarketingEmail(row?.email || "");
+        if (key && emailKeys.includes(key)) resolvedByEmail.set(key, row);
+      });
+      const attachProspectIds = normalized
+        .map((row) => String(resolvedByEmail.get(String(row.email || "").toLowerCase())?.id || "").trim())
+        .filter(Boolean);
       const uniqueAttachIds = Array.from(new Set(attachProspectIds.filter(Boolean)));
+      if (uniqueAttachIds.length !== emailKeys.length) {
+        throw new Error(`Could not resolve all campaign recipients. Valid: ${normalized.length}; unique emails: ${emailKeys.length}; resolved: ${uniqueAttachIds.length}.`);
+      }
       const links = uniqueAttachIds.map((prospectId) => ({
         id: crypto.randomUUID(),
         company_id: actor.companyId,
@@ -19299,8 +19311,9 @@ const server = http.createServer(async (req, res) => {
         result: {
           selected: uniqueCandidateIds.length,
           valid: normalized.length,
-          createdCampaignOnlyProspects: createPayload.length,
-          reusedExistingProspects: reusedExisting,
+          uniqueRecipients: emailKeys.length,
+          createdCampaignOnlyProspects,
+          reusedExistingProspects: Math.max(0, normalized.length - createdCampaignOnlyProspects),
           campaignLinked: Array.isArray(linked) ? linked.length : 0,
           attachProspectIds: uniqueAttachIds
         }
