@@ -19375,7 +19375,7 @@ function PortalApp({ token, onLogout }) {
       }
       setNewDraftOpen(false);
       resetNewDraftForm();
-      setStatus("captured", wasRecaptured ? `Existing candidate ${response?.reactivated ? "reactivated" : "re-captured"}. Existing assignment was kept.` : "Manual draft created.", "ok");
+      setStatus("captured", wasRecaptured ? `Existing candidate ${response?.reactivated ? "reactivated" : "re-captured"}.${response?.assignmentChanged ? ` Assigned to ${response?.currentOwnerName || "the selected recruiter"}.` : " Existing assignment was kept."}` : "Manual draft created.", "ok");
       void refreshCandidateStatsAfterMutation("captured").catch(() => {});
     } catch (error) {
       setStatus("captured", String(error?.message || error), "error");

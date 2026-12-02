@@ -1832,7 +1832,7 @@ async function saveCandidateAfterReview() {
     renderJson("No parsed output yet.");
     setLatestParsedCandidateDraft(null);
     if (payload?.recaptured) {
-      setStatus(`Existing candidate ${payload?.reactivated ? "reactivated" : "re-captured"}. Existing assignment was kept.`, "success");
+      setStatus(`Existing candidate ${payload?.reactivated ? "reactivated" : "re-captured"}.${payload?.assignmentChanged ? ` Assigned to ${payload?.currentOwnerName || "the current recruiter"}.` : " Existing assignment was kept."}`, "success");
     } else if (wasExistingRecord) {
       setStatus("Candidate updated.", "success");
     } else {

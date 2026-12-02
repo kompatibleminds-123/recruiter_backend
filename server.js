@@ -3681,8 +3681,19 @@ async function reactivateDuplicateCapturedCandidate({ existing = null, incoming 
 
   const now = new Date().toISOString();
   const existingMeta = decodeApplicantMetadata(existing);
-  const ownerId = String(existing?.assigned_to_user_id || existing?.recruiter_id || "").trim();
-  const ownerName = String(existing?.assigned_to_name || existing?.recruiter_name || "").trim();
+  const requestedOwnerId = String(incoming?.assigned_to_user_id || "").trim();
+  const requestedOwnerName = String(incoming?.assigned_to_name || "").trim();
+  const actorIsAdmin = String(actor?.role || "").trim().toLowerCase() === "admin";
+  const shouldAssignToActor = !actorIsAdmin && Boolean(String(actor?.id || "").trim());
+  const ownerId = requestedOwnerId
+    || (shouldAssignToActor ? String(actor?.id || "").trim() : String(existing?.assigned_to_user_id || existing?.recruiter_id || "").trim());
+  let ownerName = requestedOwnerName
+    || (shouldAssignToActor ? String(actor?.name || "").trim() : String(existing?.assigned_to_name || existing?.recruiter_name || "").trim());
+  if (ownerId && !ownerName) {
+    const users = await listCompanyUsers(companyId).catch(() => []);
+    ownerName = String((users || []).find((user) => String(user?.id || "").trim() === ownerId)?.name || "").trim();
+  }
+  const assignmentChanged = Boolean(ownerId) && String(ownerId) !== String(existing?.assigned_to_user_id || existing?.recruiter_id || "").trim();
 
   const history = Array.isArray(existingMeta?.recaptureHistory) ? existingMeta.recaptureHistory.slice(-19) : [];
   history.push({
@@ -3711,7 +3722,12 @@ async function reactivateDuplicateCapturedCandidate({ existing = null, incoming 
 
   const patch = {
     hidden_from_captured: false,
-    raw_note: encodeApplicantMetadata(nextMeta)
+    raw_note: encodeApplicantMetadata(nextMeta),
+    assigned_to_user_id: assignmentChanged ? ownerId : undefined,
+    assigned_to_name: assignmentChanged ? ownerName : undefined,
+    assigned_by_user_id: assignmentChanged ? (String(actor?.id || "").trim() || undefined) : undefined,
+    assigned_by_name: assignmentChanged ? (String(actor?.name || "").trim() || undefined) : undefined,
+    assigned_at: assignmentChanged ? now : undefined
   };
   Object.keys(patch).forEach((key) => patch[key] === undefined && delete patch[key]);
   const updated = await patchCandidate(String(existing.id), patch, { companyId });
@@ -3719,7 +3735,8 @@ async function reactivateDuplicateCapturedCandidate({ existing = null, incoming 
   return {
     candidate: updated || existing,
     reactivated: existing?.hidden_from_captured === true,
-    ownerName
+    ownerName,
+    assignmentChanged
   };
 }
 
@@ -25958,6 +25975,7 @@ const server = http.createServer(async (req, res) => {
           duplicate: true,
           recaptured: Boolean(recapture),
           reactivated: Boolean(recapture?.reactivated),
+          assignmentChanged: Boolean(recapture?.assignmentChanged),
           currentOwnerName: String(recapture?.ownerName || "").trim(),
           duplicateBy: duplicate.matchBy,
           result: duplicateResult
@@ -26767,6 +26785,7 @@ const server = http.createServer(async (req, res) => {
           duplicate: true,
           recaptured: Boolean(recapture),
           reactivated: Boolean(recapture?.reactivated),
+          assignmentChanged: Boolean(recapture?.assignmentChanged),
           currentOwnerName: String(recapture?.ownerName || "").trim(),
           duplicateBy: duplicate.matchBy,
           result: duplicateResult
