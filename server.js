@@ -5323,18 +5323,13 @@ async function getApplicantStatsForUser(user, options = {}) {
     if (!(on && companyId)) return [];
     const query = [
       "select=id,source,created_at,updated_at,raw_note,hidden_from_captured,used_in_assessment,assessment_id,name,email,phone,company,role,location,client_name,jd_title,assigned_to_name,recruiter_name",
-      ...buildBaseQueryParts(),
-      "limit=5000"
+      ...buildBaseQueryParts()
     ].join("&");
-    const response = await fetch(`${url}/rest/v1/candidates?${query}`, {
-      headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`
-      }
+    return supabaseTableFetchAll("candidates", `?${query}`, {
+      method: "GET",
+      pageSize: 1000,
+      maxPages: 20
     });
-    if (!response.ok) return [];
-    const rows = await response.json();
-    return Array.isArray(rows) ? rows : [];
   };
 
   if (on && companyId) {
