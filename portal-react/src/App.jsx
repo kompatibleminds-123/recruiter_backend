@@ -9480,12 +9480,12 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
           : action === "batch"
             ? `/company/marketing/campaigns/${encodeURIComponent(campaignId)}/send-queued-batch`
             : `/company/marketing/campaigns/${encodeURIComponent(campaignId)}/${action}`;
-      const result = await api(endpoint, token, "POST", {});
+      const result = await api(endpoint, token, "POST", action === "batch" ? { sendAll: true } : {});
       await refreshLight("candidate-campaigns");
       if (action === "pause") setOk("Campaign queue paused. No remaining recipients will be sent.");
       else if (action === "resume") setOk("Campaign queue resumed.");
       else if (action === "send") setOk(`${Number(result?.recipientCount || 0)} queued recipient(s) sent now. Any remaining recipients stay queued.`);
-      else if (action === "batch") setOk(`${Number(result?.sent || 0)} JD email(s) sent in this safe batch. Click again later for the next batch if needed.`);
+      else if (action === "batch") setOk(`${Number(result?.sent || 0)} JD email(s) sent now. Any remainder stays queued only if today's company limit is reached.`);
       else setOk(`${Number(result?.cancelled || 0)} remaining recipient(s) cancelled. Sent emails were not changed.`);
     } catch (error) {
       setErr(error);
@@ -9671,7 +9671,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
                           <button className="ghost-btn" type="button" disabled={saving} onClick={() => void manageCandidateCampaignQueue(item, "resume")}>Resume queue</button>
                         ) : null}
                         {Number(item?.stats?.queued || 0) > 0 && ["active", "paused"].includes(String(item?.status || "").toLowerCase()) && /transactional/i.test(String(item?.provider || "")) ? (
-                          <button className="ghost-btn" type="button" disabled={saving || String(item?.status || "").toLowerCase() !== "active"} onClick={() => void manageCandidateCampaignQueue(item, "batch")}>Send next 50</button>
+                          <button className="ghost-btn" type="button" disabled={saving || String(item?.status || "").toLowerCase() !== "active"} onClick={() => void manageCandidateCampaignQueue(item, "batch")}>{`Send all queued (${Number(item?.stats?.queued || 0)})`}</button>
                         ) : null}
                         {Number(item?.stats?.queued || 0) > 0 && ["active", "paused"].includes(String(item?.status || "").toLowerCase()) && !/transactional/i.test(String(item?.provider || "")) ? (
                           <button className="ghost-btn" type="button" disabled={saving} onClick={() => void manageCandidateCampaignQueue(item, "send")}>Send remaining now</button>
@@ -23584,10 +23584,17 @@ function PortalApp({ token, onLogout }) {
     const scheduledTodayCount = Number(sentCampaign?.scheduledTodayCount || recipientCount);
     const backgroundQueue = Boolean(sentCampaign?.backgroundQueue);
     const isTransactionalJdSend = String(sentCampaign?.provider || "").trim() === "brevo_transactional";
+    const immediateJdSend = isJdMode && backgroundQueue && queuedCount > 0 && scheduledTodayCount > 0
+      ? await api(`/company/marketing/campaigns/${encodeURIComponent(selectedCampaignId)}/send-queued-batch`, token, "POST", { sendAll: true })
+      : null;
+    const immediatelySentCount = Number(immediateJdSend?.sent || 0);
+    const remainingCount = Math.max(0, queuedCount - immediatelySentCount);
     setStatus(
       "workspace",
-      backgroundQueue
-        ? `${totalRecipients} recipients added to one campaign: ${scheduledTodayCount} fit within today's allowance${queuedCount ? ` and ${queuedCount} remain for later` : ""}. Daily limit: ${dailyCap}. ${isJdMode ? "Open Marketing > Candidate campaigns and click Send next 50 to send JD emails safely." : "Open Marketing > Candidate campaigns and click Send remaining now when you are ready."}`
+      immediateJdSend
+        ? `${immediatelySentCount} of ${totalRecipients} JD email(s) were sent now. ${remainingCount ? `${remainingCount} remain queued because today's company limit has been reached.` : "All selected JD emails have been initiated."}`
+        : backgroundQueue
+        ? `${totalRecipients} recipients added to one campaign: ${scheduledTodayCount} fit within today's allowance${queuedCount ? ` and ${queuedCount} remain for later` : ""}. Daily limit: ${dailyCap}. ${isJdMode ? "Open Marketing > Candidate campaigns and click Send all queued when today's allowance is available." : "Open Marketing > Candidate campaigns and click Send remaining now when you are ready."}`
         : isTransactionalJdSend
         ? `JD email with Word attachment sent to ${recipientCount} recipients. Track delivery in RecruitDesk or Brevo Transactional logs.`
         : `Brevo campaign created and sent to ${recipientCount} recipients. You can now track it in Brevo Marketing Campaigns.`,
@@ -30296,12 +30303,6 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                           >
                             {`Assign selected (${bulkAssignCandidateIds.length})`}
                           </button>
-                          <button
-                            className="captured-action-danger"
-                            onClick={() => void bulkDeleteCapturedCandidates()}
-                          >
-                            {`Delete selected (${bulkAssignCandidateIds.length})`}
-                          </button>
                       </>
                     ) : null}
                   </>
@@ -30669,14 +30670,6 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                         ) : (
                           <button className="ghost-btn" onClick={() => void hideCapturedCandidate(item.id)}>Hide from list</button>
                         )}
-                        <button
-                          className="captured-action-danger"
-                          disabled={!isUuidLike(String(item?.id || ""))}
-                          title={!isUuidLike(String(item?.id || "")) ? "Refreshing candidate id. Please refresh and retry." : "Delete"}
-                          onClick={() => void deleteCapturedCandidate(item).catch((error) => setCapturedInlineStatus(item?.id, String(error?.message || error), "error"))}
-                        >
-                          Delete
-                        </button>
                       </div>
                       {capturedInlineStatuses[String(item.id || "")]?.message ? (
                         <div
@@ -31102,7 +31095,6 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                                 })()}
                                 <button type="button" className="more-menu__item" disabled={Boolean(assessmentActionBusyIds[String(item.id || "")]|| assessmentActionBusyIds[String(item.candidateId || "")])} onClick={() => { closeAssessmentMoreMenu(); void moveAssessmentBackToCaptured(item); }}>{isInboundApplicantSource(resolveAssessmentLinkedCandidate(item)?.source || item?.source || item?.sourcePlatform || item?.payload?.source || item?.payload?.sourcePlatform || "") ? "Move back to applied" : "Move back to captured"}</button>
                                 <button type="button" className="more-menu__item" disabled={Boolean(assessmentActionBusyIds[String(item.id || "")]|| assessmentActionBusyIds[String(item.candidateId || "")])} onClick={() => { closeAssessmentMoreMenu(); void setAssessmentArchivedState(item, true); }}>Hide</button>
-                                <button type="button" className="more-menu__item more-menu__danger" disabled={Boolean(assessmentActionBusyIds[String(item.id || "")] || assessmentActionBusyIds[String(item.candidateId || "")])} onClick={() => { closeAssessmentMoreMenu(); void deleteAssessmentItem(item); }}>Delete</button>
                               </div>
                             ) : null}
                           </div>
@@ -31126,7 +31118,6 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                             </button>
                             {openAssessmentMoreId === String(item.id) ? (
                               <div className="more-menu__dropdown more-menu__dropdown--inline" role="menu">
-                                <button type="button" className="more-menu__item more-menu__danger" disabled={Boolean(assessmentActionBusyIds[String(item.id || "")] || assessmentActionBusyIds[String(item.candidateId || "")])} onClick={() => { closeAssessmentMoreMenu(); void deleteAssessmentItem(item); }}>Delete</button>
                               </div>
                             ) : null}
                           </div>

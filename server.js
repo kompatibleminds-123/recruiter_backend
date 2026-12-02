@@ -7091,7 +7091,7 @@ function buildAutomaticMarketingSignature(sender = {}) {
 async function processMarketingWorkerTickForActor(actor, options = {}) {
   const companyId = encodeURIComponent(String(actor?.companyId || "").trim());
   if (!companyId) return { sent: 0 };
-  const batchPerCampaign = Math.max(1, Math.min(50, Number(options?.batchPerCampaign || 1)));
+  const batchPerCampaign = Math.max(1, Math.min(300, Number(options?.batchPerCampaign || 1)));
   const requestedCampaignId = String(options?.campaignId || "").trim();
   const brevoConfig = getBrevoCandidateCampaignConfig();
   const companyUsers = await listCompanyUsers(String(actor?.companyId || "").trim()).catch(() => []);
@@ -19666,14 +19666,19 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "POST" && /^\/company\/marketing\/campaigns\/[^/]+\/send-queued-batch$/.test(requestUrl.pathname)) {
     try {
       const actor = await requireSessionUser(getBearerToken(req));
+      const body = await readJsonBody(req).catch(() => ({}));
       const campaignId = String(requestUrl.pathname.replace(/^\/company\/marketing\/campaigns\//, "").replace(/\/send-queued-batch$/, "")).trim();
       const campaignAccess = await getMarketingCampaignForActor(actor, campaignId);
       if (!campaignAccess) throw new Error("Campaign not found or not accessible.");
       const campaignStatus = String(campaignAccess?.status || "").trim().toLowerCase();
       if (campaignStatus === "paused") throw new Error("Resume the queue before sending the next batch.");
       if (campaignStatus !== "active") throw new Error("Only an active queued campaign can send the next batch.");
-      const result = await processMarketingWorkerTickForActor(actor, { campaignId, batchPerCampaign: 50 });
-      sendJson(res, 200, { ok: true, result: { sent: Number(result?.sent || 0), failed: Number(result?.failed || 0), batchSize: 50 } });
+      const sendAll = Boolean(body?.sendAll);
+      const batchSize = sendAll
+        ? getBrevoCandidateCampaignConfig().dailyCap
+        : 50;
+      const result = await processMarketingWorkerTickForActor(actor, { campaignId, batchPerCampaign: batchSize });
+      sendJson(res, 200, { ok: true, result: { sent: Number(result?.sent || 0), failed: Number(result?.failed || 0), batchSize, sendAll } });
     } catch (error) {
       sendJson(res, 400, { ok: false, error: String(error?.message || error) });
     }
@@ -23730,14 +23735,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === "DELETE" && /^\/company\/candidates\/[^/]+$/.test(requestUrl.pathname)) {
-    try {
-      const actor = await requireSessionUser(getBearerToken(req));
-      const candidateId = String(requestUrl.pathname.replace(/^\/company\/candidates\//, "")).trim();
-      const result = await deleteCandidate(candidateId, { companyId: actor.companyId });
-      sendJson(res, 200, { ok: true, result });
-    } catch (error) {
-      sendJson(res, 400, { ok: false, error: String(error.message || error) });
-    }
+    sendJson(res, 403, { ok: false, error: "Candidate deletion is disabled. Use Hide from list instead." });
     return;
   }
 
@@ -25418,57 +25416,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === "DELETE" && req.url === "/company/assessments") {
-    try {
-      const actor = await requireSessionUser(getBearerToken(req));
-      const body = await readJsonBody(req);
-      const assessmentId = String(body.assessmentId || "").trim();
-      const existing = assessmentId ? await getAssessmentById({ companyId: actor.companyId, assessmentId }).catch(() => null) : null;
-      const result = await deleteAssessment({
-        actorUserId: actor.id,
-        companyId: actor.companyId,
-        assessmentId
-      });
-      const candidateChanges = await unlinkAssessmentFromCompanyCandidates(actor.companyId, assessmentId);
-      if (Array.isArray(candidateChanges) && candidateChanges.length) {
-        for (const change of candidateChanges) {
-          const candidateId = String(change?.candidateId || "").trim();
-          if (!candidateId) continue;
-          if (change?.deleted) {
-            emitCapturedStreamEvent(actor.companyId, "candidate_deleted", { candidateId });
-            emitApplicantStreamEvent(actor.companyId, "candidate_deleted", { candidateId });
-            continue;
-          }
-          emitCapturedStreamEvent(actor.companyId, "candidate_changed", {
-            candidateId,
-            candidate: change?.candidate || undefined,
-            assessmentId: ""
-          });
-          emitApplicantStreamEvent(actor.companyId, "candidate_changed", {
-            candidateId,
-            candidate: change?.candidate || undefined,
-            assessmentId: ""
-          });
-        }
-      } else if (existing?.candidateId || existing?.candidate_id) {
-        emitCapturedStreamEvent(actor.companyId, "candidate_changed", {
-          candidateId: String(existing?.candidateId || existing?.candidate_id || "").trim(),
-          assessmentId: ""
-        });
-        emitApplicantStreamEvent(actor.companyId, "candidate_changed", {
-          candidateId: String(existing?.candidateId || existing?.candidate_id || "").trim(),
-          assessmentId: ""
-        });
-      }
-      emitAssessmentStreamEvent(actor.companyId, "assessment_deleted", {
-        assessmentId,
-        candidateId: String(existing?.candidateId || existing?.candidate_id || "").trim(),
-        recruiterId: String(existing?.recruiterId || existing?.recruiter_id || actor.id || "").trim(),
-        assessment: existing || null
-      });
-      sendJson(res, 200, { ok: true, result });
-    } catch (error) {
-      sendJson(res, 400, { ok: false, error: String(error.message || error) });
-    }
+    sendJson(res, 403, { ok: false, error: "Assessment deletion is disabled. Use Hide instead." });
     return;
   }
 
@@ -25778,16 +25726,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === "DELETE" && requestUrl.pathname === "/candidates") {
-    try {
-      const actor = await requireSessionUser(getBearerToken(req));
-      const candidateId = String(requestUrl.searchParams.get("id") || "").trim();
-      const result = await deleteCandidate(candidateId, { companyId: actor.companyId });
-      emitCapturedStreamEvent(actor.companyId, "candidate_deleted", { candidateId });
-      emitApplicantStreamEvent(actor.companyId, "candidate_deleted", { candidateId });
-      sendJson(res, 200, { ok: true, result });
-    } catch (error) {
-      sendJson(res, 400, { ok: false, error: String(error.message || error) });
-    }
+    sendJson(res, 403, { ok: false, error: "Candidate deletion is disabled. Use Hide from list instead." });
     return;
   }
 
