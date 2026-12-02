@@ -6471,6 +6471,20 @@ function MultiSelectDropdown({ label, options, selected, onToggle, allowAll = tr
   );
 }
 
+function toggleMultiSelectValue(currentValues, value, options = []) {
+  const selected = Array.isArray(currentValues) ? currentValues : [];
+  if (value === "__all__") return [];
+  const next = selected.includes(value)
+    ? selected.filter((item) => item !== value)
+    : [...selected, value];
+  const optionValues = Array.from(new Set(
+    (Array.isArray(options) ? options : [])
+      .map((option) => (typeof option === "object" && option !== null ? String(option.value || "").trim() : String(option || "").trim()))
+      .filter(Boolean)
+ ));
+  return optionValues.length && optionValues.every((option) => next.includes(option)) ? [] : next;
+}
+
 function AssignModal({ open, applicant, users, jobs, onClose, onSave, title = "Assign Applicant", description = "Assign this record to a recruiter and JD.", nameKey = "candidateName", allowRecruiterSelect = true, lockedRecruiterName = "" }) {
   const [recruiterId, setRecruiterId] = useState("");
   const [jdId, setJdId] = useState("");
@@ -9391,7 +9405,13 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
       sentNow: sent
     });
     const invalidEmailCount = Number(sentCampaign?.invalidEmailCount || 0);
-    setOk(`Brevo campaign created and sent to ${sent} recipient(s).${invalidEmailCount ? ` ${invalidEmailCount} contact(s) with invalid email addresses were skipped.` : ""} Track delivery in Brevo Marketing Campaigns.`);
+    const invalidEmails = Array.isArray(sentCampaign?.invalidEmails)
+      ? sentCampaign.invalidEmails.map((item) => String(item || "").trim()).filter(Boolean)
+      : [];
+    const invalidEmailDetail = invalidEmails.length
+      ? ` Skipped: ${invalidEmails.slice(0, 3).join(", ")}${invalidEmails.length > 3 ? ` and ${invalidEmails.length - 3} more` : ""}.`
+      : "";
+    setOk(`Brevo campaign created and sent to ${sent} recipient(s).${invalidEmailCount ? ` ${invalidEmailCount} contact(s) with invalid email addresses were skipped.` : ""}${invalidEmailDetail} Track delivery in Brevo Marketing Campaigns.`);
     await refreshLight("campaigns");
   }
 
@@ -19306,6 +19326,7 @@ function PortalApp({ token, onLogout }) {
       setNewDraftBusyMessage("Saving draft...");
       const response = await api("/candidates", token, "POST", { candidate: payload });
       const saved = response?.result && typeof response.result === "object" ? response.result : response;
+      const wasRecaptured = response?.recaptured === true;
       if (saved && typeof saved === "object") {
         setState((current) => ({
           ...current,
@@ -19316,9 +19337,9 @@ function PortalApp({ token, onLogout }) {
           if (!current || typeof current !== "object") return current;
           return {
             ...current,
-            total: Math.max(0, Number(current.total || 0) + 1),
-            active: Math.max(0, Number(current.active || 0) + 1),
-            today: Math.max(0, Number(current.today || 0) + 1)
+            total: wasRecaptured ? Math.max(0, Number(current.total || 0)) : Math.max(0, Number(current.total || 0) + 1),
+            active: wasRecaptured ? Math.max(0, Number(current.active || 0)) : Math.max(0, Number(current.active || 0) + 1),
+            today: wasRecaptured ? Math.max(0, Number(current.today || 0)) : Math.max(0, Number(current.today || 0) + 1)
           };
         });
         if (String(location?.pathname || "").trim() === "/captured-notes" && isCapturedRowVisibleInCurrentView(saved, candidateFiltersApplied, state.user)) {
@@ -19326,7 +19347,7 @@ function PortalApp({ token, onLogout }) {
           setCapturedListItems((current) => mergeCandidatesByFreshness(current, [saved]));
           setCapturedListMeta((meta) => {
             const limit = Math.max(1, Number(meta?.limit || safeCapturedApiPageSize || 10));
-            const nextTotal = Math.max(0, Number(meta?.total || 0) + 1);
+            const nextTotal = wasRecaptured ? Math.max(0, Number(meta?.total || 0)) : Math.max(0, Number(meta?.total || 0) + 1);
             return {
               ...meta,
               total: nextTotal,
@@ -19337,7 +19358,7 @@ function PortalApp({ token, onLogout }) {
       }
       setNewDraftOpen(false);
       resetNewDraftForm();
-      setStatus("captured", "Manual draft created.", "ok");
+      setStatus("captured", wasRecaptured ? `Existing candidate ${response?.reactivated ? "reactivated" : "re-captured"} and assigned to ${response?.currentOwnerName || "the selected recruiter"}.` : "Manual draft created.", "ok");
       void refreshCandidateStatsAfterMutation("captured").catch(() => {});
     } catch (error) {
       setStatus("captured", String(error?.message || error), "error");
@@ -30303,7 +30324,7 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                 <MultiSelectDropdown label="Sources" options={capturedCandidateOptions.sources} selected={candidateFilters.sources} onToggle={(value) => setCandidateFilters((current) => ({ ...current, sources: value === "__all__" ? [] : current.sources.includes(value) ? current.sources.filter((item) => item !== value) : [...current.sources, value] }))} />
                 {String(state.user?.role || "").toLowerCase() === "admin" ? <MultiSelectDropdown label="Assigned to" options={capturedCandidateOptions.assignedTo} selected={candidateFilters.assignedTo} onToggle={(value) => setCandidateFilters((current) => ({ ...current, assignedTo: value === "__all__" ? [] : current.assignedTo.includes(value) ? current.assignedTo.filter((item) => item !== value) : [...current.assignedTo, value] }))} /> : null}
                 <MultiSelectDropdown label="Captured by" options={capturedCandidateOptions.capturedBy} selected={candidateFilters.capturedBy} onToggle={(value) => setCandidateFilters((current) => ({ ...current, capturedBy: value === "__all__" ? [] : current.capturedBy.includes(value) ? current.capturedBy.filter((item) => item !== value) : [...current.capturedBy, value] }))} />
-                <MultiSelectDropdown label="Outcome" options={capturedCandidateOptions.outcomes} selected={candidateFilters.outcomes} onToggle={(value) => setCandidateFilters((current) => ({ ...current, outcomes: value === "__all__" ? [] : current.outcomes.includes(value) ? current.outcomes.filter((item) => item !== value) : [...current.outcomes, value] }))} />
+                <MultiSelectDropdown label="Outcome" options={capturedCandidateOptions.outcomes} selected={candidateFilters.outcomes} onToggle={(value) => setCandidateFilters((current) => ({ ...current, outcomes: toggleMultiSelectValue(current.outcomes, value, capturedCandidateOptions.outcomes) }))} />
                 <MultiSelectDropdown label="State" options={capturedCandidateOptions.activeStates} selected={candidateFilters.activeStates} allowAll={false} emptySummary="All states" onToggle={(value) => setCandidateFilters((current) => ({ ...current, activeStates: current.activeStates.includes(value) ? current.activeStates.filter((item) => item !== value) : [...current.activeStates, value] }))} />
               </div>
               <div className="button-row tight" style={{ marginTop: 8 }}>

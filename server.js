@@ -3672,6 +3672,69 @@ function decodeApplicantMetadata(candidate = {}) {
   }
 }
 
+async function reactivateDuplicateCapturedCandidate({ existing = null, incoming = {}, actor = {}, companyId = "" } = {}) {
+  if (!existing?.id) return null;
+  const existingSource = String(existing?.source || "").trim();
+  const isInboundApplicant = isInboundApplicantSourceValue(existingSource);
+  const isConverted = Boolean(existing?.used_in_assessment) || Boolean(String(existing?.assessment_id || "").trim());
+  if (isInboundApplicant || isConverted) return null;
+
+  const now = new Date().toISOString();
+  const existingMeta = decodeApplicantMetadata(existing);
+  const ownerId = String(incoming?.assigned_to_user_id || actor?.id || "").trim();
+  let ownerName = String(incoming?.assigned_to_name || actor?.name || "").trim();
+  if (ownerId && !ownerName) {
+    const users = await listCompanyUsers(companyId).catch(() => []);
+    ownerName = String((users || []).find((user) => String(user?.id || "").trim() === ownerId)?.name || "").trim();
+  }
+  if (!ownerId || !ownerName) return null;
+
+  const history = Array.isArray(existingMeta?.recaptureHistory) ? existingMeta.recaptureHistory.slice(-19) : [];
+  history.push({
+    at: now,
+    byUserId: String(actor?.id || "").trim(),
+    byName: String(actor?.name || "").trim(),
+    previousOwnerUserId: String(existing?.assigned_to_user_id || existing?.recruiter_id || "").trim(),
+    previousOwnerName: String(existing?.assigned_to_name || existing?.recruiter_name || "").trim(),
+    ownerUserId: ownerId,
+    ownerName,
+    reactivated: existing?.hidden_from_captured === true
+  });
+
+  const nextMeta = {
+    ...(existingMeta || {}),
+    originalCapturedByUserId: String(existingMeta?.originalCapturedByUserId || existing?.recruiter_id || "").trim() || undefined,
+    originalCapturedByName: String(existingMeta?.originalCapturedByName || existing?.recruiter_name || "").trim() || undefined,
+    originalAssignedToUserId: String(existingMeta?.originalAssignedToUserId || existing?.assigned_to_user_id || existing?.recruiter_id || "").trim() || undefined,
+    originalAssignedToName: String(existingMeta?.originalAssignedToName || existing?.assigned_to_name || existing?.recruiter_name || "").trim() || undefined,
+    recaptureHistory: history,
+    lastRecapturedAt: now,
+    lastRecapturedByUserId: String(actor?.id || "").trim(),
+    lastRecapturedByName: String(actor?.name || "").trim()
+  };
+  Object.keys(nextMeta).forEach((key) => nextMeta[key] === undefined && delete nextMeta[key]);
+
+  const patch = {
+    recruiter_id: ownerId,
+    recruiter_name: ownerName,
+    assigned_to_user_id: ownerId,
+    assigned_to_name: ownerName,
+    assigned_by_user_id: String(actor?.id || "").trim() || undefined,
+    assigned_by_name: String(actor?.name || "").trim() || undefined,
+    assigned_at: now,
+    hidden_from_captured: false,
+    raw_note: encodeApplicantMetadata(nextMeta)
+  };
+  Object.keys(patch).forEach((key) => patch[key] === undefined && delete patch[key]);
+  const updated = await patchCandidate(String(existing.id), patch, { companyId });
+
+  return {
+    candidate: updated || existing,
+    reactivated: existing?.hidden_from_captured === true,
+    ownerName
+  };
+}
+
 function normalizeJsonObjectInput(value) {
   if (value && typeof value === "object" && !Array.isArray(value)) return value;
   const raw = String(value || "").trim();
@@ -5095,7 +5158,7 @@ async function listApplicantsForUser(user, options = {}) {
   const { on, url, key } = getSupabaseServiceConfig();
   const companyId = String(user?.companyId || "").trim();
   const actorId = String(user?.id || "").trim();
-  const actorIsAdmin = String(user?.role || "").toLowerCase() === "admin";
+  const actorIsAdmin = String(user?.role || "").trim().toLowerCase() === "admin";
   const sources = ["website_apply", "hosted_apply", "website_general_profile", "google_sheet", "website", "hosted"];
 
   if (on && companyId) {
@@ -5205,7 +5268,7 @@ async function getApplicantStatsForUser(user, options = {}) {
   const { on, url, key } = getSupabaseServiceConfig();
   const companyId = String(user?.companyId || "").trim();
   const actorId = String(user?.id || "").trim();
-  const actorIsAdmin = String(user?.role || "").toLowerCase() === "admin";
+  const actorIsAdmin = String(user?.role || "").trim().toLowerCase() === "admin";
   const sources = ["website_apply", "hosted_apply", "website_general_profile", "google_sheet", "website", "hosted"];
   const todayKey = new Date().toISOString().slice(0, 10);
 
@@ -5342,6 +5405,32 @@ function normalizeAttemptOutcomeLabel(outcome) {
   return map[key] || value;
 }
 
+const CAPTURED_OUTCOME_FILTER_VALUES = [
+  "No outcome",
+  "Not responding",
+  "Busy",
+  "Switch Off",
+  "Disconnected",
+  "Not reachable",
+  "Call later",
+  "Duplicate",
+  "JD shared",
+  "Interested",
+  "Hold by recruiter",
+  "Not interested",
+  "Screening reject",
+  "Revisit for other role"
+];
+
+function hasEveryCapturedOutcomeSelected(outcomes = []) {
+  const selected = new Set(
+    (Array.isArray(outcomes) ? outcomes : [])
+      .map((item) => normalizeAttemptOutcomeLabel(item).toLowerCase())
+      .filter(Boolean)
+  );
+  return CAPTURED_OUTCOME_FILTER_VALUES.every((item) => selected.has(item.toLowerCase()));
+}
+
 function buildCapturedAttemptCandidateIdFilterClause(contactAttemptCandidateIds = []) {
   const encodedCandidateIds = (Array.isArray(contactAttemptCandidateIds) ? contactAttemptCandidateIds : [])
     .map((item) => String(item || "").trim())
@@ -5381,6 +5470,30 @@ async function resolveLatestContactAttemptCandidateIdsByOutcome(companyId, outco
     }
   });
   return matchedCandidateIds;
+}
+
+async function resolveCapturedCandidateIdsByStoredOutcome(companyId = "", outcomes = []) {
+  const scopedCompanyId = String(companyId || "").trim();
+  const { on, url, key } = getSupabaseServiceConfig();
+  if (!scopedCompanyId || !(on && url && key)) return [];
+  const selectedOutcomes = new Set(
+    (Array.isArray(outcomes) ? outcomes : [])
+      .map((item) => normalizeAttemptOutcomeLabel(item).toLowerCase())
+      .filter(Boolean)
+  );
+  if (!selectedOutcomes.size) return [];
+  const response = await fetch(
+    `${url}/rest/v1/candidates?company_id=eq.${encodeURIComponent(scopedCompanyId)}&select=id,last_contact_outcome&limit=10000`,
+    { headers: { apikey: key, Authorization: `Bearer ${key}` } }
+  );
+  if (!response.ok) return [];
+  const rows = await response.json().catch(() => []);
+  return Array.from(new Set(
+    (Array.isArray(rows) ? rows : [])
+      .filter((row) => selectedOutcomes.has(normalizeAttemptOutcomeLabel(row?.last_contact_outcome || "No outcome").toLowerCase()))
+      .map((row) => String(row?.id || "").trim())
+      .filter(Boolean)
+  ));
 }
 
 function isCapturedCandidateRow(row = {}) {
@@ -5538,9 +5651,15 @@ async function listCapturedForUser(user, options = {}) {
   const actorIsAdmin = String(user?.role || "").toLowerCase() === "admin";
 
   if (on && companyId) {
-    const contactAttemptOutcomeCandidateIds = filters.outcomes.length
+    const allOutcomesSelected = hasEveryCapturedOutcomeSelected(filters.outcomes);
+    const selectedOutcomeKeys = new Set(filters.outcomes.map((item) => normalizeAttemptOutcomeLabel(item).toLowerCase()));
+    const contactAttemptOutcomeCandidateIds = filters.outcomes.length && !allOutcomesSelected
       ? await resolveLatestContactAttemptCandidateIdsByOutcome(companyId, filters.outcomes)
       : [];
+    const storedOutcomeCandidateIds = selectedOutcomeKeys.size && !allOutcomesSelected
+      ? await resolveCapturedCandidateIdsByStoredOutcome(companyId, filters.outcomes)
+      : [];
+    const outcomeCandidateIds = Array.from(new Set([...contactAttemptOutcomeCandidateIds, ...storedOutcomeCandidateIds]));
     const baseFilterParts = [
       "select=*",
       `company_id=eq.${encodeURIComponent(companyId)}`,
@@ -5566,8 +5685,8 @@ async function listCapturedForUser(user, options = {}) {
     if (filters.assignedTo.length) baseFilterParts.push(`assigned_to_name=in.(${filters.assignedTo.map((item) => encodeURIComponent(item)).join(",")})`);
     if (filters.capturedBy.length) baseFilterParts.push(`recruiter_name=in.(${filters.capturedBy.map((item) => encodeURIComponent(item)).join(",")})`);
     if (filters.sources.length) baseFilterParts.push(`source=in.(${filters.sources.map((item) => encodeURIComponent(item)).join(",")})`);
-    if (filters.outcomes.length) {
-      baseFilterParts.push(buildCapturedAttemptCandidateIdFilterClause(contactAttemptOutcomeCandidateIds));
+    if (filters.outcomes.length && !allOutcomesSelected) {
+      baseFilterParts.push(buildCapturedAttemptCandidateIdFilterClause(outcomeCandidateIds));
     }
     if (filters.activeStates.length === 1) {
       const only = String(filters.activeStates[0] || "").trim();
@@ -19625,6 +19744,7 @@ const server = http.createServer(async (req, res) => {
           scheduledTodayCount,
           queuedCount,
           invalidEmailCount: invalidEmailProspects.length,
+          invalidEmails: invalidEmailProspects.map((item) => normalizeMarketingEmail(item?.email)).filter(Boolean),
           backgroundQueue: hasBackgroundQueue,
           dailyCap: brevoConfig.dailyCap,
           availableToday
@@ -25813,7 +25933,13 @@ const server = http.createServer(async (req, res) => {
       }
       const duplicate = await findDuplicateCandidate(candidate, { companyId: actor.companyId });
       if (duplicate) {
-        const duplicateResult = duplicate.existing || null;
+        const recapture = await reactivateDuplicateCapturedCandidate({
+          existing: duplicate.existing,
+          incoming: candidate,
+          actor,
+          companyId: actor.companyId
+        });
+        const duplicateResult = recapture?.candidate || duplicate.existing || null;
         const duplicateCandidateId = String(duplicateResult?.id || "").trim() || undefined;
         emitCapturedStreamEvent(actor.companyId, "candidate_changed", {
           candidateId: duplicateCandidateId,
@@ -25826,6 +25952,9 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 200, {
           ok: true,
           duplicate: true,
+          recaptured: Boolean(recapture),
+          reactivated: Boolean(recapture?.reactivated),
+          currentOwnerName: String(recapture?.ownerName || "").trim(),
           duplicateBy: duplicate.matchBy,
           result: duplicateResult
         });
@@ -26616,11 +26745,27 @@ const server = http.createServer(async (req, res) => {
       }
       const duplicate = await findDuplicateCandidate(parsed, { companyId: sessionUser.companyId });
       if (duplicate) {
+        const recapture = await reactivateDuplicateCapturedCandidate({
+          existing: duplicate.existing,
+          incoming: parsed,
+          actor: sessionUser,
+          companyId: sessionUser.companyId
+        });
+        const duplicateResult = recapture?.candidate || duplicate.existing || null;
+        if (recapture) {
+          emitCapturedStreamEvent(sessionUser.companyId, "candidate_changed", {
+            candidateId: String(duplicateResult?.id || "").trim() || undefined,
+            candidate: duplicateResult
+          });
+        }
         sendJson(res, 200, {
           ok: true,
           duplicate: true,
+          recaptured: Boolean(recapture),
+          reactivated: Boolean(recapture?.reactivated),
+          currentOwnerName: String(recapture?.ownerName || "").trim(),
           duplicateBy: duplicate.matchBy,
-          result: duplicate.existing
+          result: duplicateResult
         });
         return;
       }

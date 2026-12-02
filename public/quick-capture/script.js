@@ -1831,7 +1831,9 @@ async function saveCandidateAfterReview() {
     renderCandidateSummary(null);
     renderJson("No parsed output yet.");
     setLatestParsedCandidateDraft(null);
-    if (wasExistingRecord) {
+    if (payload?.recaptured) {
+      setStatus(`Existing candidate ${payload?.reactivated ? "reactivated" : "re-captured"} and assigned to ${payload?.currentOwnerName || "the current recruiter"}.`, "success");
+    } else if (wasExistingRecord) {
       setStatus("Candidate updated.", "success");
     } else {
       setStatus("Candidate saved.", "success");
