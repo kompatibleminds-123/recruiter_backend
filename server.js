@@ -7017,13 +7017,13 @@ async function getMarketingCampaignForActor(actor, campaignId = "") {
   try {
     rows = await supabaseTableFetch(
       "marketing_campaigns",
-      `?select=id,sender_user_id,created_by,company_id&company_id=eq.${safeCompanyId}&id=eq.${safeCampaignId}&limit=1`
+      `?select=id,status,sender_user_id,created_by,company_id&company_id=eq.${safeCompanyId}&id=eq.${safeCampaignId}&limit=1`
     );
   } catch (error) {
     if (!isMissingMarketingCreatedByColumnError(error)) throw error;
     rows = await supabaseTableFetch(
       "marketing_campaigns",
-      `?select=id,sender_user_id,company_id&company_id=eq.${safeCompanyId}&id=eq.${safeCampaignId}&limit=1`
+      `?select=id,status,sender_user_id,company_id&company_id=eq.${safeCompanyId}&id=eq.${safeCampaignId}&limit=1`
     ).catch(() => []);
   }
   const campaign = Array.isArray(rows) && rows.length ? rows[0] : null;
@@ -19374,7 +19374,9 @@ const server = http.createServer(async (req, res) => {
       const sendNowProspects = usesJdAttachment
         ? []
         : prospects.slice(0, scheduledTodayCount);
-      const queuedCount = Math.max(0, prospects.length - scheduledTodayCount);
+      const queuedCount = usesJdAttachment
+        ? prospects.length
+        : Math.max(0, prospects.length - scheduledTodayCount);
       const hasBackgroundQueue = usesJdAttachment || queuedCount > 0;
       const companyUsers = await listCompanyUsers(String(actor.companyId || "").trim()).catch(() => []);
       const senderUserId = String(campaign?.sender_user_id || actor.id || "").trim();
