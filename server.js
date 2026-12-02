@@ -19201,7 +19201,7 @@ const server = http.createServer(async (req, res) => {
       if (!candidateIds.length) throw new Error("candidateIds required.");
       const uniqueCandidateIds = Array.from(new Set(candidateIds));
 
-      const candidates = await listCandidatesForUser(actor, { limit: 5000, scope: "company" });
+      const candidates = await fetchCandidatesByIdsForCompany(actor.companyId, uniqueCandidateIds);
       const candidateById = new Map((Array.isArray(candidates) ? candidates : []).map((item) => [String(item?.id || "").trim(), item]));
       const picked = uniqueCandidateIds.map((id) => candidateById.get(id)).filter(Boolean);
       if (!picked.length) throw new Error("No accessible candidates found.");
@@ -19210,10 +19210,10 @@ const server = http.createServer(async (req, res) => {
         .map((item) => ({
           candidateId: String(item?.id || "").trim(),
           name: String(item?.name || item?.candidateName || "").trim(),
-          email: normalizeMarketingEmail(item?.email || ""),
-          phone: String(item?.phone || item?.phoneNumber || "").trim(),
-          company_name: String(item?.company || item?.currentCompany || "").trim(),
-          designation: String(item?.role || item?.currentDesignation || item?.jdTitle || "").trim()
+          email: normalizeMarketingEmail(item?.email || item?.email_id || ""),
+          phone: String(item?.phone || item?.phone_number || item?.phoneNumber || "").trim(),
+          company_name: String(item?.company || item?.current_company || item?.currentCompany || "").trim(),
+          designation: String(item?.role || item?.current_designation || item?.currentDesignation || item?.jd_title || item?.jdTitle || "").trim()
         }))
         .filter((item) => item.name && item.email);
       if (!normalized.length) throw new Error("No valid candidates found (name + email required).");
