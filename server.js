@@ -3681,13 +3681,8 @@ async function reactivateDuplicateCapturedCandidate({ existing = null, incoming 
 
   const now = new Date().toISOString();
   const existingMeta = decodeApplicantMetadata(existing);
-  const ownerId = String(incoming?.assigned_to_user_id || actor?.id || "").trim();
-  let ownerName = String(incoming?.assigned_to_name || actor?.name || "").trim();
-  if (ownerId && !ownerName) {
-    const users = await listCompanyUsers(companyId).catch(() => []);
-    ownerName = String((users || []).find((user) => String(user?.id || "").trim() === ownerId)?.name || "").trim();
-  }
-  if (!ownerId || !ownerName) return null;
+  const ownerId = String(existing?.assigned_to_user_id || existing?.recruiter_id || "").trim();
+  const ownerName = String(existing?.assigned_to_name || existing?.recruiter_name || "").trim();
 
   const history = Array.isArray(existingMeta?.recaptureHistory) ? existingMeta.recaptureHistory.slice(-19) : [];
   history.push({
@@ -3715,13 +3710,6 @@ async function reactivateDuplicateCapturedCandidate({ existing = null, incoming 
   Object.keys(nextMeta).forEach((key) => nextMeta[key] === undefined && delete nextMeta[key]);
 
   const patch = {
-    recruiter_id: ownerId,
-    recruiter_name: ownerName,
-    assigned_to_user_id: ownerId,
-    assigned_to_name: ownerName,
-    assigned_by_user_id: String(actor?.id || "").trim() || undefined,
-    assigned_by_name: String(actor?.name || "").trim() || undefined,
-    assigned_at: now,
     hidden_from_captured: false,
     raw_note: encodeApplicantMetadata(nextMeta)
   };
