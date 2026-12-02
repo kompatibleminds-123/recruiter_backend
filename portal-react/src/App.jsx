@@ -4017,7 +4017,7 @@ function formatRecruiterOverwriteLabel(key) {
   return labels[key] || key;
 }
 
-function api(path, token, method = "GET", body = null) {
+function api(path, token, method = "GET", body = null, { preserveEnvelope = false } = {}) {
   function sanitizeApiErrorMessage(message, statusCode) {
     const raw = normalizeMojibakeSymbols(String(message || "").trim());
     if (!raw) return statusCode ? `HTTP ${statusCode}` : "Request failed.";
@@ -4061,7 +4061,7 @@ function api(path, token, method = "GET", body = null) {
       if (!response.ok || data?.ok === false) {
         throw new Error(sanitizeApiErrorMessage(data?.error || `HTTP ${response.status}`, response.status));
       }
-      return sanitizeMojibakeDeep(data.result || data);
+      return sanitizeMojibakeDeep(preserveEnvelope ? data : (data.result || data));
     })
     .catch((error) => {
       if (String(error?.name || "") === "AbortError") {
@@ -19361,7 +19361,7 @@ function PortalApp({ token, onLogout }) {
     try {
       setNewDraftImportBusy(true);
       setNewDraftBusyMessage("Saving draft...");
-      const response = await api("/candidates", token, "POST", { candidate: payload });
+      const response = await api("/candidates", token, "POST", { candidate: payload }, { preserveEnvelope: true });
       const saved = response?.result && typeof response.result === "object" ? response.result : response;
       const wasRecaptured = response?.recaptured === true;
       if (saved && typeof saved === "object") {
