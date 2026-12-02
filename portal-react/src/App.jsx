@@ -1680,6 +1680,8 @@ function normalizeApplicantVisibleRow(item = {}) {
     original_assigned_to_user_id: String(item.original_assigned_to_user_id || item.originalAssignedToUserId || meta.originalAssignedToUserId || "").trim(),
     originalAssignedToName: String(item.originalAssignedToName || item.original_assigned_to_name || meta.originalAssignedToName || "").trim(),
     original_assigned_to_name: String(item.original_assigned_to_name || item.originalAssignedToName || meta.originalAssignedToName || "").trim(),
+    movedFromCapturedToApplied: toBooleanLike(item.movedFromCapturedToApplied) || toBooleanLike(item.moved_from_captured_to_applied) || toBooleanLike(meta.movedFromCapturedToApplied),
+    moved_from_captured_to_applied: toBooleanLike(item.moved_from_captured_to_applied) || toBooleanLike(item.movedFromCapturedToApplied) || toBooleanLike(meta.movedFromCapturedToApplied),
     candidateDetailReview: item.candidateDetailReview || item.candidate_detail_review || meta.candidateDetailReview || null,
     candidate_detail_review: item.candidate_detail_review || item.candidateDetailReview || meta.candidateDetailReview || null,
     appliedToo,
@@ -30041,11 +30043,11 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                       <div className="captured-note-col captured-note-col--profile">
                         <div className="captured-note-title-row">
                           <h3>{item.candidateName || item.name || item.candidate_name || "Applicant"}</h3>
-                          {Boolean(item.appliedToo || item.applied_too || item.applicationSource || item.application_source) ? (
+                          {Boolean(item.movedFromCapturedToApplied || item.moved_from_captured_to_applied) && (appliedFromOwnLink || originalAssignmentName) ? (
                             <span className="captured-note-summary-badge" style={{ marginLeft: 8 }}>
                               {appliedFromOwnLink
                                 ? "Applied from your JD link"
-                                : (originalAssignmentName ? `Applied too · Originally assigned to ${originalAssignmentName}` : "Applied too")}
+                                : `Applied too · Originally assigned to ${originalAssignmentName}`}
                             </span>
                           ) : null}
                         </div>
@@ -30977,10 +30979,8 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                             ? "warning"
                             : "info";
                       const assessmentAppliedToo = Boolean(
-                        linkedCandidate?.applied_too
-                        || linkedCandidate?.appliedToo
-                        || linkedCandidate?.application_source
-                        || linkedCandidate?.applicationSource
+                        linkedCandidate?.movedFromCapturedToApplied
+                        || linkedCandidate?.moved_from_captured_to_applied
                       );
                       const originalAssessmentOwner = String(
                         linkedCandidate?.originalAssignedToName
@@ -31014,7 +31014,7 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                                     <span className="captured-note-linkedin-icon">in</span>
                                   </a>
                                 ) : null}
-                                {assessmentAppliedToo ? (
+                                {assessmentAppliedToo && (assessmentAppliedFromOwnLink || originalAssessmentOwner) ? (
                                   <span
                                     className="captured-note-summary-badge"
                                     title="This candidate also applied through a public or hosted link."
@@ -31022,7 +31022,7 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                                   >
                                     {assessmentAppliedFromOwnLink
                                       ? "Applied from your JD link"
-                                      : (originalAssessmentOwner ? `Applied too · Originally assigned to ${originalAssessmentOwner}` : "Applied too")}
+                                      : `Applied too · Originally assigned to ${originalAssessmentOwner}`}
                                   </span>
                                 ) : null}
                                 <span className="assessment-placard__title-sep">|</span>

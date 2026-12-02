@@ -4873,6 +4873,8 @@ function sanitizeApplicantCandidate(candidate = {}) {
     original_assigned_to_user_id: String(meta.originalAssignedToUserId || "").trim(),
     originalAssignedToName: String(meta.originalAssignedToName || "").trim(),
     original_assigned_to_name: String(meta.originalAssignedToName || "").trim(),
+    movedFromCapturedToApplied: Boolean(meta.movedFromCapturedToApplied),
+    moved_from_captured_to_applied: Boolean(meta.movedFromCapturedToApplied),
     candidateDetailReview: meta.candidateDetailReview && typeof meta.candidateDetailReview === "object" ? meta.candidateDetailReview : null,
     candidate_detail_review: meta.candidateDetailReview && typeof meta.candidateDetailReview === "object" ? meta.candidateDetailReview : null,
     parseStatus: String(meta.parseStatus || "").trim(),
@@ -6177,6 +6179,15 @@ function appendMarketingSignatureBeforeUnsubscribe(body = "", signatureHtml = ""
   return `${source.slice(0, unsubscribeAt)}${block}${source.slice(unsubscribeAt)}`;
 }
 
+function appendMarketingSignatureAfterUnsubscribe(body = "", signatureHtml = "") {
+  const signature = String(signatureHtml || "").trim();
+  if (!signature) return String(body || "");
+  const leftAlignedSignature = signature
+    .replace(/text-align\s*:\s*center\s*;?/gi, "text-align:left;")
+    .replace(/\s+align\s*=\s*(["'])center\1/gi, "");
+  return `${String(body || "")}<div style="margin-top:16px;text-align:left;">${leftAlignedSignature}</div>`;
+}
+
 function resolveMarketingSenderName(senderActor = {}, fallback = "Kompatible Minds") {
   const explicitName = String(
     senderActor?.full_name
@@ -6295,7 +6306,7 @@ async function createAndSendBrevoMarketingCampaign(config, senderActor = {}, cam
     senderPhone: String(senderActor?.phone || senderActor?.mobile || "").trim(),
     senderCompany: "Kompatible Minds"
   }).replace(/{{[^}]+}}/g, "");
-  const signedBody = appendMarketingSignatureBeforeUnsubscribe(baseBody, signature?.html || "");
+  const signedBody = appendMarketingSignatureAfterUnsubscribe(baseBody, signature?.html || "");
   const campaignHtmlBody = restoreBrevoUnsubscribePlaceholder(restoreBrevoContactPlaceholders(signedBody));
   const hasHtmlBody = /<[^>]+>/.test(campaignHtmlBody);
   const htmlContent = hasHtmlBody
@@ -7895,6 +7906,7 @@ async function ingestApplicantSubmissionUnlocked(body, req, options = {}) {
       originalCapturedByName: String(existingMeta?.originalCapturedByName || existing?.recruiter_name || "").trim() || undefined,
       originalAssignedToUserId: String(existingMeta?.originalAssignedToUserId || existing?.assigned_to_user_id || existing?.recruiter_id || "").trim() || undefined,
       originalAssignedToName: String(existingMeta?.originalAssignedToName || existing?.assigned_to_name || existing?.recruiter_name || "").trim() || undefined,
+      movedFromCapturedToApplied: Boolean(existingMeta?.movedFromCapturedToApplied || (shouldMoveToApplied && !existingIsInbound)),
       candidateDetailReview: Object.keys(reviewChanges).length
         ? { submittedAt: new Date().toISOString(), fields: reviewChanges }
         : (existingMeta?.candidateDetailReview || undefined),
@@ -18659,7 +18671,7 @@ const server = http.createServer(async (req, res) => {
         userId: senderActor.id
       }).catch(() => null);
       const savedSignature = buildMarketingSignatureHtmlAndText(senderMailSettings || {});
-      const signature = String(savedSignature?.html || "").trim() || String(savedSignature?.text || "").trim()
+      const savedOrAutomaticSignature = String(savedSignature?.html || "").trim() || String(savedSignature?.text || "").trim()
         ? savedSignature
         : buildAutomaticMarketingSignature(senderActor);
       const subject = String(body.subject || "").trim();
@@ -18683,12 +18695,16 @@ const server = http.createServer(async (req, res) => {
         senderPhone: "",
         senderCompany: "Kompatible Minds"
       });
-      const renderedBodyWithSignature = appendMarketingSignatureBeforeUnsubscribe(renderMarketingTemplate(bodyText, sampleProspect, {
+      const signature = savedOrAutomaticSignature;
+      const renderedTemplateBody = renderMarketingTemplate(bodyText, sampleProspect, {
         senderName: senderActor.name,
         senderEmail: senderActor.email,
         senderPhone: "",
         senderCompany: "Kompatible Minds"
-      }), signature.html || "");
+      });
+      const renderedBodyWithSignature = runtimeMeta?.jobId
+        ? appendMarketingSignatureBeforeUnsubscribe(renderedTemplateBody, signature.html || "")
+        : appendMarketingSignatureAfterUnsubscribe(renderedTemplateBody, signature.html || "");
       const renderedBody = restoreBrevoUnsubscribePlaceholder(renderedBodyWithSignature, MARKETING_UNSUBSCRIBE_PREVIEW_URL);
       const hasHtmlBody = /<[^>]+>/.test(renderedBody);
       const textBase = hasHtmlBody ? stripHtmlForText(renderedBody) : renderedBody;
