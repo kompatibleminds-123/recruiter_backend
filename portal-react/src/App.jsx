@@ -7185,6 +7185,7 @@ function NewDraftModal({
   const duplicateRecord = duplicateCandidate?.existing && typeof duplicateCandidate.existing === "object"
     ? duplicateCandidate.existing
     : null;
+  const duplicateNeedsConfirmation = Boolean(duplicateRecord && !duplicateCandidate?.acknowledged);
   const duplicateAssignee = String(duplicateRecord?.assigned_to_name || duplicateRecord?.assignedToName || duplicateRecord?.recruiter_name || "Unassigned").trim() || "Unassigned";
   const duplicateCapturer = String(duplicateRecord?.recruiter_name || duplicateRecord?.recruiterName || "Not available").trim() || "Not available";
   return (
@@ -7192,7 +7193,7 @@ function NewDraftModal({
       <div className="overlay-card" onClick={(e) => e.stopPropagation()}>
         <h3>Create Draft</h3>
         <p className="muted">{isCvMode ? "Review parsed CV sections, edit fields if needed, then save draft." : "Add minimal details to create a draft without parsing."}</p>
-        {duplicateRecord ? (
+        {duplicateNeedsConfirmation ? (
           <div className="status error" role="alert" style={{ marginBottom: 12 }}>
             <strong>Candidate already exists</strong>
             <div>No new draft was created.</div>
@@ -7334,7 +7335,7 @@ function NewDraftModal({
           <label className="full"><span>Notes</span><textarea value={form.notes} onChange={(e) => onChange("notes", e.target.value)} /></label>
         </div>
         <div className="button-row">
-          <button onClick={onSave} disabled={importBusy || Boolean(duplicateRecord)}>{importBusy ? String(busyMessage || "Working...") : (duplicateRecord ? "Duplicate found" : "Save draft")}</button>
+          <button onClick={onSave} disabled={importBusy}>{importBusy ? String(busyMessage || "Working...") : (duplicateRecord ? "Save & reassign" : "Save draft")}</button>
           <button className="ghost-btn" onClick={onClose} disabled={importBusy}>Cancel</button>
         </div>
       </div>
@@ -19354,16 +19355,30 @@ function PortalApp({ token, onLogout }) {
     const assignedRecruiter = isAdmin
       ? (state.users || []).find((user) => String(user.id) === String(newDraftForm.assigned_to_user_id))
       : state.user;
-    const payload = buildManualDraftCandidatePayload({
-      draftForm: newDraftForm,
-      assignedRecruiter
-    });
+    const payload = {
+      ...buildManualDraftCandidatePayload({
+        draftForm: newDraftForm,
+        assignedRecruiter
+      }),
+      duplicate_check_only: !Boolean(newDraftDuplicate?.acknowledged),
+      confirm_duplicate_reassignment: Boolean(newDraftDuplicate?.acknowledged)
+    };
     try {
       setNewDraftImportBusy(true);
       setNewDraftBusyMessage("Saving draft...");
       const response = await api("/candidates", token, "POST", { candidate: payload }, { preserveEnvelope: true });
       const saved = response?.result && typeof response.result === "object" ? response.result : response;
       const wasRecaptured = response?.recaptured === true;
+      if (response?.duplicate && response?.duplicateCheckOnly) {
+        setNewDraftDuplicate({
+          existing: response?.existingBeforeAction && typeof response.existingBeforeAction === "object"
+            ? response.existingBeforeAction
+            : saved,
+          acknowledged: false
+        });
+        setStatus("captured", "Duplicate found. Review the existing record, then close this notice and use Save & reassign only if you want to continue.", "error");
+        return;
+      }
       if (saved && typeof saved === "object") {
         setState((current) => ({
           ...current,
@@ -19392,16 +19407,6 @@ function PortalApp({ token, onLogout }) {
             };
           });
         }
-      }
-      if (response?.duplicate) {
-        setNewDraftDuplicate({
-          existing: response?.existingBeforeAction && typeof response.existingBeforeAction === "object"
-            ? response.existingBeforeAction
-            : saved
-        });
-        setStatus("captured", "Duplicate found. No new draft was created; the existing candidate details are shown in the draft window.", "error");
-        void refreshCandidateStatsAfterMutation("captured").catch(() => {});
-        return;
       }
       setNewDraftOpen(false);
       resetNewDraftForm();
@@ -34097,7 +34102,7 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
         busyMessage={newDraftBusyMessage}
         onOpenSheetImportPreview={() => setNewDraftSheetPreviewOpen(true)}
         duplicateCandidate={newDraftDuplicate}
-        onDismissDuplicate={() => { setNewDraftOpen(false); setNewDraftMode("manual"); resetNewDraftForm(); }}
+        onDismissDuplicate={() => setNewDraftDuplicate((current) => current ? { ...current, acknowledged: true } : current)}
       />
       <NewDraftSheetImportPreviewModal
         open={newDraftSheetPreviewOpen}

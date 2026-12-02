@@ -25922,6 +25922,17 @@ const server = http.createServer(async (req, res) => {
     try {
       const actor = await requireSessionUser(getBearerToken(req));
       const body = await readJsonBody(req);
+      const duplicateCheckOnly = Boolean(
+        body?.candidate?.duplicate_check_only
+        || body?.candidate?.duplicateCheckOnly
+        || body?.duplicate_check_only
+        || body?.duplicateCheckOnly
+      ) && !Boolean(
+        body?.candidate?.confirm_duplicate_reassignment
+        || body?.candidate?.confirmDuplicateReassignment
+        || body?.confirm_duplicate_reassignment
+        || body?.confirmDuplicateReassignment
+      );
       const candidate = sanitizeCandidateSavePayload(body.candidate || body || {}, actor);
       // Always keep a single "current owner". If caller didn't choose an assignee,
       // default to the current actor (admin can later assign to team).
@@ -25959,6 +25970,17 @@ const server = http.createServer(async (req, res) => {
       const duplicate = await findDuplicateCandidate(candidate, { companyId: actor.companyId });
       if (duplicate) {
         const existingBeforeAction = duplicate.existing ? { ...duplicate.existing } : null;
+        if (duplicateCheckOnly) {
+          sendJson(res, 200, {
+            ok: true,
+            duplicate: true,
+            duplicateCheckOnly: true,
+            duplicateBy: duplicate.matchBy,
+            existingBeforeAction,
+            result: existingBeforeAction
+          });
+          return;
+        }
         const recapture = await reactivateDuplicateCapturedCandidate({
           existing: duplicate.existing,
           incoming: candidate,
