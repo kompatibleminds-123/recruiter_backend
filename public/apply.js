@@ -403,6 +403,8 @@
           currentCompany: $("currentCompany").value.trim(),
           currentDesignation: $("currentDesignation").value.trim(),
           totalExperience: $("totalExperience").value.trim(),
+          currentCtc: $("currentCtc").value.trim(),
+          expectedCtc: $("expectedCtc").value.trim(),
           noticePeriod: $("noticePeriod").value.trim(),
           screeningAnswers: $("screeningAnswers").value.trim(),
           customFields: readCustomFields(),
@@ -451,8 +453,8 @@
         }
         setStatus(
           cvFile
-            ? (isGeneralProfile ? "Profile submitted successfully. Your CV is being processed." : "Application submitted successfully. Your CV is being processed.")
-            : (isGeneralProfile ? "Profile submitted successfully. Our team will review it for relevant opportunities." : "Application submitted successfully."),
+            ? "Application submitted successfully. We will review your profile."
+            : (isGeneralProfile ? "Profile submitted successfully. Our team will review it for relevant opportunities." : "Application submitted successfully. We will review your profile."),
           "ok"
         );
         $("applyForm").reset();
