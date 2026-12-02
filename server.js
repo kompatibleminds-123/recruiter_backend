@@ -25958,6 +25958,7 @@ const server = http.createServer(async (req, res) => {
       }
       const duplicate = await findDuplicateCandidate(candidate, { companyId: actor.companyId });
       if (duplicate) {
+        const existingBeforeAction = duplicate.existing ? { ...duplicate.existing } : null;
         const recapture = await reactivateDuplicateCapturedCandidate({
           existing: duplicate.existing,
           incoming: candidate,
@@ -25982,6 +25983,7 @@ const server = http.createServer(async (req, res) => {
           assignmentChanged: Boolean(recapture?.assignmentChanged),
           currentOwnerName: String(recapture?.ownerName || "").trim(),
           duplicateBy: duplicate.matchBy,
+          existingBeforeAction,
           result: duplicateResult
         });
         return;
@@ -26771,6 +26773,7 @@ const server = http.createServer(async (req, res) => {
       }
       const duplicate = await findDuplicateCandidate(parsed, { companyId: sessionUser.companyId });
       if (duplicate) {
+        const existingBeforeAction = duplicate.existing ? { ...duplicate.existing } : null;
         const recapture = await reactivateDuplicateCapturedCandidate({
           existing: duplicate.existing,
           incoming: parsed,
@@ -26792,6 +26795,7 @@ const server = http.createServer(async (req, res) => {
           assignmentChanged: Boolean(recapture?.assignmentChanged),
           currentOwnerName: String(recapture?.ownerName || "").trim(),
           duplicateBy: duplicate.matchBy,
+          existingBeforeAction,
           result: duplicateResult
         });
         return;
