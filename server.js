@@ -4865,6 +4865,16 @@ function sanitizeApplicantCandidate(candidate = {}) {
     apply_assigned_to_name: String(meta.applyAssignedToName || "").trim(),
     applyAssignedVia: String(meta.applyAssignedVia || "").trim(),
     apply_assigned_via: String(meta.applyAssignedVia || "").trim(),
+    originalCapturedByUserId: String(meta.originalCapturedByUserId || "").trim(),
+    original_captured_by_user_id: String(meta.originalCapturedByUserId || "").trim(),
+    originalCapturedByName: String(meta.originalCapturedByName || "").trim(),
+    original_captured_by_name: String(meta.originalCapturedByName || "").trim(),
+    originalAssignedToUserId: String(meta.originalAssignedToUserId || "").trim(),
+    original_assigned_to_user_id: String(meta.originalAssignedToUserId || "").trim(),
+    originalAssignedToName: String(meta.originalAssignedToName || "").trim(),
+    original_assigned_to_name: String(meta.originalAssignedToName || "").trim(),
+    candidateDetailReview: meta.candidateDetailReview && typeof meta.candidateDetailReview === "object" ? meta.candidateDetailReview : null,
+    candidate_detail_review: meta.candidateDetailReview && typeof meta.candidateDetailReview === "object" ? meta.candidateDetailReview : null,
     parseStatus: String(meta.parseStatus || "").trim(),
     lastContactOutcome: String(candidate?.last_contact_outcome || candidate?.lastContactOutcome || "").trim(),
     last_contact_outcome: String(candidate?.last_contact_outcome || candidate?.lastContactOutcome || "").trim(),
@@ -6147,6 +6157,16 @@ function restoreBrevoUnsubscribePlaceholder(value = "", replacement = "{{ unsubs
   return String(value || "").split(BREVO_UNSUBSCRIBE_PLACEHOLDER_TOKEN).join(replacement);
 }
 
+function ensureMarketingUnsubscribeFooter(body = "") {
+  const token = BREVO_UNSUBSCRIBE_PLACEHOLDER_TOKEN;
+  const escapedToken = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const withoutTemplateUnsubscribe = String(body || "")
+    .replace(new RegExp(`<a\\b[^>]*${escapedToken}[^>]*(?:>[\\s\\S]*?<\\/a\\s*>|\\/?>)`, "gi"), "")
+    .replace(new RegExp(`<[^>]+>\\s*${escapedToken}\\s*<\\/[^>]+>`, "gi"), "")
+    .split(token).join("");
+  return `${withoutTemplateUnsubscribe}<div style="margin-top:22px;padding-top:14px;border-top:1px solid #dbe5ef;text-align:center;font-family:Arial,sans-serif;font-size:12px;line-height:1.5;color:#60758a;"><a href="${token}" style="display:inline-block;padding:8px 14px;border:1px solid #60758a;border-radius:4px;color:#405d75;text-decoration:none;">Unsubscribe</a></div>`;
+}
+
 function appendMarketingSignatureBeforeUnsubscribe(body = "", signatureHtml = "") {
   const signature = String(signatureHtml || "").trim();
   if (!signature) return String(body || "");
@@ -6268,7 +6288,7 @@ async function createAndSendBrevoMarketingCampaign(config, senderActor = {}, cam
   const senderEmail = isKompatibleMindsMarketingEmail(requestedSenderEmail) ? requestedSenderEmail : config.senderEmail;
   if (!isKompatibleMindsMarketingEmail(senderEmail)) throw new Error("A verified @kompatibleminds.com sender is required for marketing campaigns.");
   const replyToEmail = senderEmail;
-  const campaignBodyTemplate = protectBrevoUnsubscribePlaceholder(sanitizeBrevoEmailHtml(convertRecruitDeskPlaceholdersForBrevo(String(template?.body_text || template?.bodyText || ""))).cleanBody);
+  const campaignBodyTemplate = ensureMarketingUnsubscribeFooter(protectBrevoUnsubscribePlaceholder(sanitizeBrevoEmailHtml(convertRecruitDeskPlaceholdersForBrevo(String(template?.body_text || template?.bodyText || ""))).cleanBody));
   const baseBody = renderMarketingTemplate(campaignBodyTemplate, {}, {
     senderName,
     senderEmail: replyToEmail,
@@ -7833,6 +7853,32 @@ async function ingestApplicantSubmissionUnlocked(body, req, options = {}) {
   if (duplicate?.existing?.id) {
     const existing = duplicate.existing;
     const existingMeta = decodeApplicantMetadata(existing);
+    const existingSource = String(existing?.source || "").trim();
+    const existingIsInbound = ["website_apply", "hosted_apply", "website_general_profile"].includes(existingSource);
+    const existingConverted = Boolean(existing?.used_in_assessment) || Boolean(String(existing?.assessment_id || existing?.assessmentId || "").trim());
+    const shouldMoveToApplied = isApplyLinkSource && !existingConverted;
+    const reviewFields = [
+      ["Name", "name"],
+      ["Email", "email"],
+      ["Phone", "phone"],
+      ["LinkedIn", "linkedin"],
+      ["Location", "location"],
+      ["Company", "company"],
+      ["Role", "role"],
+      ["Experience", "experience"],
+      ["Highest education", "highest_education"],
+      ["Current CTC", "current_ctc"],
+      ["Expected CTC", "expected_ctc"],
+      ["Notice period", "notice_period"]
+    ];
+    const reviewChanges = reviewFields.reduce((changes, [label, key]) => {
+      const previous = String(existing?.[key] || "").trim();
+      const submitted = String(merged?.[key] || "").trim();
+      if (previous && submitted && previous.toLowerCase() !== submitted.toLowerCase()) {
+        changes[key] = { label, existing: previous, submitted };
+      }
+      return changes;
+    }, {});
     const nextMeta = {
       ...(existingMeta || {}),
       ...(metadata || {}),
@@ -7845,6 +7891,13 @@ async function ingestApplicantSubmissionUnlocked(body, req, options = {}) {
       applicationSource: appliedSource,
       application_source: appliedSource,
       originalSource: String(existingMeta?.originalSource || existing?.source || "").trim() || undefined,
+      originalCapturedByUserId: String(existingMeta?.originalCapturedByUserId || existing?.recruiter_id || "").trim() || undefined,
+      originalCapturedByName: String(existingMeta?.originalCapturedByName || existing?.recruiter_name || "").trim() || undefined,
+      originalAssignedToUserId: String(existingMeta?.originalAssignedToUserId || existing?.assigned_to_user_id || existing?.recruiter_id || "").trim() || undefined,
+      originalAssignedToName: String(existingMeta?.originalAssignedToName || existing?.assigned_to_name || existing?.recruiter_name || "").trim() || undefined,
+      candidateDetailReview: Object.keys(reviewChanges).length
+        ? { submittedAt: new Date().toISOString(), fields: reviewChanges }
+        : (existingMeta?.candidateDetailReview || undefined),
       mergedFrom: "website_apply_duplicate",
       mergedAt: new Date().toISOString()
     };
@@ -7872,29 +7925,22 @@ async function ingestApplicantSubmissionUnlocked(body, req, options = {}) {
     nextMeta.searchDocUpdatedAt = new Date().toISOString();
     Object.keys(nextMeta).forEach((k) => nextMeta[k] === undefined && delete nextMeta[k]);
 
-    // Keep candidates in one place:
-    // - If this person was already captured (extension/manual/etc), do NOT move them into Applied Candidates.
-    // - Only keep website intake sources if the existing record was already an inbound applicant.
-    const existingSource = String(existing?.source || "").trim();
-    const existingIsInbound = ["website_apply", "hosted_apply", "website_general_profile"].includes(existingSource);
-    const existingConverted = Boolean(existing?.used_in_assessment) || Boolean(String(existing?.assessment_id || existing?.assessmentId || "").trim());
-    const nextSource = existingIsInbound
+    const nextSource = shouldMoveToApplied
       ? appliedSource
-      : (existingSource || (existingConverted ? "manual_draft" : appliedSource));
+      : (existingIsInbound ? appliedSource : (existingSource || (existingConverted ? "manual_draft" : appliedSource)));
     const preferLatestInboundValues = existingIsInbound;
 
-      const patch = {
+    const patch = {
         source: nextSource,
         raw_note: encodeApplicantMetadata(nextMeta),
         client_name: payload.clientName || existing.client_name || null,
         jd_title: payload.jdTitle || existing.jd_title || null,
-        assigned_to_user_id: existing.assigned_to_user_id || null,
-        assigned_to_name: existing.assigned_to_name || null,
+        assigned_to_user_id: shouldMoveToApplied ? (defaultInboxOwner?.id || existing.assigned_to_user_id || null) : (existing.assigned_to_user_id || null),
+        assigned_to_name: shouldMoveToApplied ? (defaultInboxOwner?.name || existing.assigned_to_name || null) : (existing.assigned_to_name || null),
         assigned_jd_id: matchedJob?.id || existing.assigned_jd_id || null,
         assigned_jd_title: matchedJob?.title || payload.jdTitle || existing.assigned_jd_title || null,
-      recruiter_context_notes: String(existing.recruiter_context_notes || existing.recruiterContextNotes || "").trim() || null,
-        // For true inbound applicants, latest form submission should win.
-        // For captured/manual candidates, keep existing values and only fill gaps.
+        hidden_from_captured: shouldMoveToApplied ? false : existing.hidden_from_captured,
+        recruiter_context_notes: String(existing.recruiter_context_notes || existing.recruiterContextNotes || "").trim() || null,
         phone: preferLatestInboundValues ? (merged.phone || undefined) : (existing.phone ? undefined : (merged.phone || undefined)),
         email: preferLatestInboundValues ? (merged.email || undefined) : (existing.email ? undefined : (merged.email || undefined)),
         linkedin: preferLatestInboundValues ? (merged.linkedin || undefined) : (existing.linkedin ? undefined : (merged.linkedin || undefined)),
@@ -18620,7 +18666,7 @@ const server = http.createServer(async (req, res) => {
       const templateParsed = stripMarketingTemplateAttachment(String(body.bodyText || ""));
       const runtimeParsed = stripBulkJdRuntimeMetadata(templateParsed.cleanBody);
       const runtimeMeta = runtimeParsed.metadata;
-      const bodyText = protectBrevoUnsubscribePlaceholder(sanitizeBrevoEmailHtml(runtimeParsed.cleanBody).cleanBody.trim());
+      const bodyText = ensureMarketingUnsubscribeFooter(protectBrevoUnsubscribePlaceholder(sanitizeBrevoEmailHtml(runtimeParsed.cleanBody).cleanBody.trim()));
       if (!subject || !bodyText) throw new Error("Sample subject and body are required.");
       const sampleProspect = {
         name: "Sample Candidate",
@@ -19535,7 +19581,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const subject = String(body.subject || "").trim();
       const bodyTextRaw = String(body.bodyText || body.body_text || "").trim();
-      const bodyText = protectBrevoUnsubscribePlaceholder(sanitizeBrevoEmailHtml(stripMarketingTemplateAttachment(bodyTextRaw).cleanBody).cleanBody);
+      const bodyText = ensureMarketingUnsubscribeFooter(protectBrevoUnsubscribePlaceholder(sanitizeBrevoEmailHtml(stripMarketingTemplateAttachment(bodyTextRaw).cleanBody).cleanBody));
       const prospectId = String(body.prospectId || "").trim();
       if (!subject && !bodyText) throw new Error("Template subject/body is required for preview.");
 

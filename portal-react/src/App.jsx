@@ -1672,6 +1672,16 @@ function normalizeApplicantVisibleRow(item = {}) {
     apply_assigned_to_name: String(item.apply_assigned_to_name || item.applyAssignedToName || meta.applyAssignedToName || "").trim(),
     applyAssignedVia: String(item.applyAssignedVia || item.apply_assigned_via || meta.applyAssignedVia || "").trim(),
     apply_assigned_via: String(item.apply_assigned_via || item.applyAssignedVia || meta.applyAssignedVia || "").trim(),
+    originalCapturedByUserId: String(item.originalCapturedByUserId || item.original_captured_by_user_id || meta.originalCapturedByUserId || "").trim(),
+    original_captured_by_user_id: String(item.original_captured_by_user_id || item.originalCapturedByUserId || meta.originalCapturedByUserId || "").trim(),
+    originalCapturedByName: String(item.originalCapturedByName || item.original_captured_by_name || meta.originalCapturedByName || "").trim(),
+    original_captured_by_name: String(item.original_captured_by_name || item.originalCapturedByName || meta.originalCapturedByName || "").trim(),
+    originalAssignedToUserId: String(item.originalAssignedToUserId || item.original_assigned_to_user_id || meta.originalAssignedToUserId || "").trim(),
+    original_assigned_to_user_id: String(item.original_assigned_to_user_id || item.originalAssignedToUserId || meta.originalAssignedToUserId || "").trim(),
+    originalAssignedToName: String(item.originalAssignedToName || item.original_assigned_to_name || meta.originalAssignedToName || "").trim(),
+    original_assigned_to_name: String(item.original_assigned_to_name || item.originalAssignedToName || meta.originalAssignedToName || "").trim(),
+    candidateDetailReview: item.candidateDetailReview || item.candidate_detail_review || meta.candidateDetailReview || null,
+    candidate_detail_review: item.candidate_detail_review || item.candidateDetailReview || meta.candidateDetailReview || null,
     appliedToo,
     applied_too: appliedToo,
     applicationSource,
@@ -3378,11 +3388,14 @@ function resolveCandidateBucket(candidate = {}, eventType = "", context = {}) {
       reason: "explicit"
     };
   }
+  const sourceInbound = isInboundApplicantSource(sourceValue);
+  const sourcePlatformInbound = isInboundApplicantSource(sourcePlatformValue);
+  if (appliedToo && (sourceInbound || sourcePlatformInbound)) {
+    return { bucket: "applicants", isCanonical: true, appliedToo: true, reason: "applied" };
+  }
   if (appliedToo) {
     return { bucket: "captured", isCanonical: true, appliedToo: true, reason: "applied_too" };
   }
-  const sourceInbound = isInboundApplicantSource(sourceValue);
-  const sourcePlatformInbound = isInboundApplicantSource(sourcePlatformValue);
   if (sourceInbound && sourcePlatformInbound) {
     return { bucket: "applicants", isCanonical: true, appliedToo: false, reason: "inbound_applicant" };
   }
@@ -7998,6 +8011,29 @@ function CandidateProfileModal({ open, candidate, loading = false, onClose, onOp
     ""
   ).trim();
   const heroUpdatedText = heroUpdatedAt ? new Date(heroUpdatedAt).toLocaleString() : "-";
+  const originalAssignmentName = String(
+    baseCandidate?.originalAssignedToName
+    || baseCandidate?.original_assigned_to_name
+    || meta?.originalAssignedToName
+    || baseCandidate?.originalCapturedByName
+    || baseCandidate?.original_captured_by_name
+    || meta?.originalCapturedByName
+    || ""
+  ).trim();
+  const applicationOwnerName = String(
+    baseCandidate?.applyAssignedToName
+    || baseCandidate?.apply_assigned_to_name
+    || meta?.applyAssignedToName
+    || baseCandidate?.assigned_to_name
+    || ""
+  ).trim();
+  const candidateDetailReview = baseCandidate?.candidateDetailReview
+    || baseCandidate?.candidate_detail_review
+    || meta?.candidateDetailReview
+    || null;
+  const candidateDetailReviewFields = candidateDetailReview?.fields && typeof candidateDetailReview.fields === "object"
+    ? Object.values(candidateDetailReview.fields).filter((field) => field && typeof field === "object")
+    : [];
   const kpiTiles = [
     { label: "Experience", value: linkedAssessment?.totalExperience || baseCandidate?.experience || baseCandidate?.totalExperience || draft?.totalExperience || "-" },
     { label: "Current CTC", value: linkedAssessment?.currentCtc || baseCandidate?.current_ctc || baseCandidate?.currentCtc || draft?.currentCtc || "-" },
@@ -8033,6 +8069,38 @@ function CandidateProfileModal({ open, candidate, loading = false, onClose, onOp
         </div>
 
         <div className="candidate-sheet">
+          {(applicationOwnerName || originalAssignmentName) ? (
+            <div className="candidate-sheet__section">
+              <div className="candidate-sheet__section-title">Application history</div>
+              <div className="candidate-sheet__rows">
+                <div className="candidate-sheet__row">
+                  <div className="candidate-sheet__label">Application owner</div>
+                  <div className="candidate-sheet__value">{applicationOwnerName || "-"}</div>
+                </div>
+                {originalAssignmentName ? (
+                  <div className="candidate-sheet__row">
+                    <div className="candidate-sheet__label">Originally assigned to</div>
+                    <div className="candidate-sheet__value">{originalAssignmentName}</div>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          {candidateDetailReviewFields.length ? (
+            <div className="candidate-sheet__section">
+              <div className="candidate-sheet__section-title">Candidate detail review</div>
+              <div className="candidate-sheet__rows">
+                {candidateDetailReviewFields.map((field, index) => (
+                  <div className="candidate-sheet__row" key={`${field.label || "field"}-${index}`}>
+                    <div className="candidate-sheet__label">{field.label || "Field"}</div>
+                    <div className="candidate-sheet__value">Current: {String(field.existing || "-")} | Submitted: {String(field.submitted || "-")}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
           <div className="candidate-sheet__section">
             <div className="candidate-sheet__section-title">Candidate Details</div>
             <div className="candidate-sheet__rows">
@@ -29945,6 +30013,13 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                     : visibleApplicants.map((item) => {
                   const linkedCandidate = applicantCandidateMap.get(String(item.id)) || null;
                   const applicantIsHidden = isApplicantHiddenForCard(item, linkedCandidate);
+                  const originalAssignmentName = String(item.originalAssignedToName || item.original_assigned_to_name || item.originalCapturedByName || item.original_captured_by_name || "").trim();
+                  const applicationOwnerName = String(item.applyAssignedToName || item.apply_assigned_to_name || item.assignedToName || item.assigned_to_name || "").trim();
+                  const appliedFromOwnLink = Boolean(
+                    originalAssignmentName
+                    && applicationOwnerName
+                    && originalAssignmentName.toLowerCase() === applicationOwnerName.toLowerCase()
+                  );
                   return (
                   <article className={`item-card compact-card captured-note-card${applicantIsHidden ? " captured-note-card--inactive applied-note-card--inactive" : ""}`} key={item.id}>
                     {String(state.user?.role || "").toLowerCase() === "admin" ? (
@@ -29966,6 +30041,13 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                       <div className="captured-note-col captured-note-col--profile">
                         <div className="captured-note-title-row">
                           <h3>{item.candidateName || item.name || item.candidate_name || "Applicant"}</h3>
+                          {Boolean(item.appliedToo || item.applied_too || item.applicationSource || item.application_source) ? (
+                            <span className="captured-note-summary-badge" style={{ marginLeft: 8 }}>
+                              {appliedFromOwnLink
+                                ? "Applied from your JD link"
+                                : (originalAssignmentName ? `Applied too · Originally assigned to ${originalAssignmentName}` : "Applied too")}
+                            </span>
+                          ) : null}
                         </div>
                         <div className="captured-note-subtitle">{item.jdTitle || item.assignedJdTitle || item.assigned_jd_title || item.jd_title || item.role || item.position || "Untitled role"}</div>
                         <div className="captured-note-detail-list captured-note-profile-meta">
@@ -30900,6 +30982,25 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                         || linkedCandidate?.application_source
                         || linkedCandidate?.applicationSource
                       );
+                      const originalAssessmentOwner = String(
+                        linkedCandidate?.originalAssignedToName
+                        || linkedCandidate?.original_assigned_to_name
+                        || linkedCandidate?.originalCapturedByName
+                        || linkedCandidate?.original_captured_by_name
+                        || ""
+                      ).trim();
+                      const applicationAssessmentOwner = String(
+                        linkedCandidate?.applyAssignedToName
+                        || linkedCandidate?.apply_assigned_to_name
+                        || linkedCandidate?.assignedToName
+                        || linkedCandidate?.assigned_to_name
+                        || ""
+                      ).trim();
+                      const assessmentAppliedFromOwnLink = Boolean(
+                        originalAssessmentOwner
+                        && applicationAssessmentOwner
+                        && originalAssessmentOwner.toLowerCase() === applicationAssessmentOwner.toLowerCase()
+                      );
                       const convertedAt = item.generatedAt || item.createdAt || item.created_at || "";
                       const updatedAt = item.updatedAt || item.updated_at || "";
                       return (
@@ -30919,7 +31020,9 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                                     title="This candidate also applied through a public or hosted link."
                                     style={{ marginLeft: 10, verticalAlign: "middle" }}
                                   >
-                                    Applied too
+                                    {assessmentAppliedFromOwnLink
+                                      ? "Applied from your JD link"
+                                      : (originalAssessmentOwner ? `Applied too · Originally assigned to ${originalAssessmentOwner}` : "Applied too")}
                                   </span>
                                 ) : null}
                                 <span className="assessment-placard__title-sep">|</span>
