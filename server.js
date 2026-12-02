@@ -19223,13 +19223,12 @@ const server = http.createServer(async (req, res) => {
       const now = toIsoNow();
       const emailKeys = Array.from(new Set(normalized.map((item) => String(item.email || "").toLowerCase())));
       const companyId = encodeURIComponent(String(actor.companyId || "").trim());
-      const ownerFilter = buildMarketingOwnerFilter(actor, "created_by");
       const existingByEmail = new Map();
       if (emailKeys.length) {
         const inClause = emailKeys.map((email) => `"${String(email || "").replace(/"/g, "")}"`).join(",");
         const rows = await supabaseTableFetch(
           "marketing_prospects",
-          `?select=id,email,name,source&company_id=eq.${companyId}${ownerFilter}&email=in.(${inClause})&limit=5000`
+          `?select=id,email,name,source&company_id=eq.${companyId}&email=in.(${inClause})&limit=5000`
         ).catch(() => []);
         (Array.isArray(rows) ? rows : []).forEach((row) => {
           const key = String(row?.email || "").trim().toLowerCase();
