@@ -3685,15 +3685,19 @@ async function reactivateDuplicateCapturedCandidate({ existing = null, incoming 
   const requestedOwnerName = String(incoming?.assigned_to_name || "").trim();
   const actorIsAdmin = String(actor?.role || "").trim().toLowerCase() === "admin";
   const shouldAssignToActor = !actorIsAdmin && Boolean(String(actor?.id || "").trim());
-  const ownerId = requestedOwnerId
-    || (shouldAssignToActor ? String(actor?.id || "").trim() : String(existing?.assigned_to_user_id || existing?.recruiter_id || "").trim());
-  let ownerName = requestedOwnerName
-    || (shouldAssignToActor ? String(actor?.name || "").trim() : String(existing?.assigned_to_name || existing?.recruiter_name || "").trim());
+  const hasExplicitRequestedOwner = Boolean(requestedOwnerId || requestedOwnerName);
+  const canTransferOwnership = existing?.hidden_from_captured === true || (actorIsAdmin && hasExplicitRequestedOwner);
+  const ownerId = canTransferOwnership
+    ? (requestedOwnerId || (shouldAssignToActor ? String(actor?.id || "").trim() : String(existing?.assigned_to_user_id || existing?.recruiter_id || "").trim()))
+    : String(existing?.assigned_to_user_id || existing?.recruiter_id || "").trim();
+  let ownerName = canTransferOwnership
+    ? (requestedOwnerName || (shouldAssignToActor ? String(actor?.name || "").trim() : String(existing?.assigned_to_name || existing?.recruiter_name || "").trim()))
+    : String(existing?.assigned_to_name || existing?.recruiter_name || "").trim();
   if (ownerId && !ownerName) {
     const users = await listCompanyUsers(companyId).catch(() => []);
     ownerName = String((users || []).find((user) => String(user?.id || "").trim() === ownerId)?.name || "").trim();
   }
-  const assignmentChanged = Boolean(ownerId) && String(ownerId) !== String(existing?.assigned_to_user_id || existing?.recruiter_id || "").trim();
+  const assignmentChanged = canTransferOwnership && Boolean(ownerId) && String(ownerId) !== String(existing?.assigned_to_user_id || existing?.recruiter_id || "").trim();
 
   const history = Array.isArray(existingMeta?.recaptureHistory) ? existingMeta.recaptureHistory.slice(-19) : [];
   history.push({
