@@ -5917,7 +5917,7 @@ async function fetchCandidatesByIdsForCompany(companyId, candidateIds = []) {
     const chunk = ids.slice(index, index + 150);
     if (!chunk.length) continue;
     const query = [
-      "select=id,company_id,name,candidate_name,email,email_id,phone,phone_number,role,current_designation,current_company,company,total_experience,current_ctc,expected_ctc,notice_period,location,highest_education,client_name,jd_title,assigned_to_name,assigned_to_user_id,recruiter_name,recruiter_id,source,hidden_from_captured,last_contact_outcome,recruiter_context_notes,other_pointers,draft_payload,gender",
+      "select=*",
       `company_id=eq.${encodeURIComponent(safeCompanyId)}`,
       `id=in.(${chunk.map((id) => encodeURIComponent(id)).join(",")})`,
       `limit=${chunk.length}`
