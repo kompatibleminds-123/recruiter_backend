@@ -9390,7 +9390,8 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
       recipients: selectedCount,
       sentNow: sent
     });
-    setOk(`Brevo campaign created and sent to ${sent} recipient(s). Track delivery in Brevo Marketing Campaigns.`);
+    const invalidEmailCount = Number(sentCampaign?.invalidEmailCount || 0);
+    setOk(`Brevo campaign created and sent to ${sent} recipient(s).${invalidEmailCount ? ` ${invalidEmailCount} contact(s) with invalid email addresses were skipped.` : ""} Track delivery in Brevo Marketing Campaigns.`);
     await refreshLight("campaigns");
   }
 

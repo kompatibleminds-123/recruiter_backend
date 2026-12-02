@@ -6139,6 +6139,11 @@ function normalizeMarketingEmail(value = "") {
   return String(value || "").trim().toLowerCase();
 }
 
+function isValidMarketingRecipientEmail(value = "") {
+  const email = normalizeMarketingEmail(value);
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
 function isKompatibleMindsMarketingEmail(value = "") {
   return /^[^\s@]+@kompatibleminds\.com$/i.test(normalizeMarketingEmail(value));
 }
@@ -6167,6 +6172,16 @@ function ensureMarketingUnsubscribeFooter(body = "") {
     .replace(new RegExp(`<[^>]+>\\s*${escapedToken}\\s*<\\/[^>]+>`, "gi"), "")
     .split(token).join("");
   return `${withoutTemplateUnsubscribe}<div style="margin-top:22px;padding-top:14px;border-top:1px solid #dbe5ef;text-align:center;font-family:Arial,sans-serif;font-size:12px;line-height:1.5;color:#60758a;"><a href="${token}" style="display:inline-block;padding:8px 14px;border:1px solid #60758a;border-radius:4px;color:#405d75;text-decoration:none;">Unsubscribe</a></div>`;
+}
+
+function removeMarketingUnsubscribeFooterForPreview(body = "") {
+  const token = BREVO_UNSUBSCRIBE_PLACEHOLDER_TOKEN;
+  const escapedToken = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const standardFooter = new RegExp(
+    `<div\\s+style="margin-top:22px;padding-top:14px;border-top:1px solid #dbe5ef;text-align:center;font-family:Arial,sans-serif;font-size:12px;line-height:1\\.5;color:#60758a;">\\s*<a\\b[^>]*${escapedToken}[^>]*>\\s*Unsubscribe\\s*<\\/a>\\s*<\\/div>`,
+    "gi"
+  );
+  return String(body || "").replace(standardFooter, "").split(token).join("");
 }
 
 function appendMarketingSignatureBeforeUnsubscribe(body = "", signatureHtml = "") {
@@ -6217,14 +6232,24 @@ function getBrevoCandidateCampaignConfig() {
 }
 
 async function callBrevoCandidateCampaignApi(config, path, body, { method = "POST" } = {}) {
-  const response = await fetchWithTimeout(`https://api.brevo.com/v3${path}`, {
-    method,
-    headers: { "api-key": config.apiKey, "Content-Type": "application/json", Accept: "application/json" },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) })
-  }, 30000);
-  const raw = await response.text();
-  if (!response.ok) throw new Error(`Brevo request failed (${response.status}): ${raw.slice(0, 500) || "Unknown error"}`);
-  try { return raw ? JSON.parse(raw) : {}; } catch { return {}; }
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const response = await fetchWithTimeout(`https://api.brevo.com/v3${path}`, {
+      method,
+      headers: { "api-key": config.apiKey, "Content-Type": "application/json", Accept: "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) })
+    }, 30000);
+    const raw = await response.text();
+    if (response.ok) {
+      try { return raw ? JSON.parse(raw) : {}; } catch { return {}; }
+    }
+    if (response.status === 429 && attempt < 3) {
+      const retryAfterSeconds = Math.max(1, Math.min(8, Number(response.headers.get("retry-after") || 1) || 1));
+      await new Promise((resolve) => setTimeout(resolve, retryAfterSeconds * 1000));
+      continue;
+    }
+    throw new Error(`Brevo request failed (${response.status}): ${raw.slice(0, 500) || "Unknown error"}`);
+  }
+  throw new Error("Brevo request failed after retrying the rate limit.");
 }
 
 async function getBrevoCampaignAudienceFolderId(config) {
@@ -6276,13 +6301,15 @@ function restoreBrevoContactPlaceholders(value = "") {
 }
 
 async function createAndSendBrevoMarketingCampaign(config, senderActor = {}, campaign = {}, template = {}, prospects = [], signature = {}) {
-  const audience = (Array.isArray(prospects) ? prospects : []).filter((item) => normalizeMarketingEmail(item?.email));
+  const selectedProspects = (Array.isArray(prospects) ? prospects : []).filter((item) => normalizeMarketingEmail(item?.email));
+  const invalidEmails = selectedProspects.filter((item) => !isValidMarketingRecipientEmail(item?.email));
+  const audience = selectedProspects.filter((item) => isValidMarketingRecipientEmail(item?.email));
   if (!audience.length) throw new Error("No valid email addresses were selected.");
   if (audience.length > config.dailyCap) throw new Error(`This campaign has ${audience.length} recipients. Your RecruitDesk Brevo safety limit is ${config.dailyCap} per day.`);
   const audienceListId = await createBrevoCampaignAudienceList(config, campaign);
   await ensureBrevoRecruitDeskContactAttributes(config);
-  for (let index = 0; index < audience.length; index += 10) {
-    const batch = audience.slice(index, index + 10);
+  for (let index = 0; index < audience.length; index += 3) {
+    const batch = audience.slice(index, index + 3);
     await Promise.all(batch.map((prospect) => callBrevoCandidateCampaignApi(config, "/contacts", {
       email: normalizeMarketingEmail(prospect.email),
       listIds: Array.from(new Set([config.listId, audienceListId].filter(Boolean))),
@@ -6293,6 +6320,9 @@ async function createAndSendBrevoMarketingCampaign(config, senderActor = {}, cam
       },
       updateEnabled: true
     })));
+    if (index + batch.length < audience.length) {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
   }
   const senderName = resolveMarketingSenderName(senderActor, config.senderName);
   const requestedSenderEmail = normalizeMarketingEmail(senderActor?.email || "");
@@ -6330,7 +6360,16 @@ async function createAndSendBrevoMarketingCampaign(config, senderActor = {}, cam
   const brevoCampaignId = Number(created?.id || 0);
   if (!brevoCampaignId) throw new Error("Brevo campaign could not be created.");
   await callBrevoCandidateCampaignApi(config, `/emailCampaigns/${encodeURIComponent(brevoCampaignId)}/sendNow`, {});
-  return { brevoCampaignId, audienceListId, recipientCount: audience.length, subject: baseSubject, senderEmail, replyToEmail };
+  return {
+    brevoCampaignId,
+    audienceListId,
+    recipientCount: audience.length,
+    sentProspectIds: audience.map((item) => String(item?.id || "").trim()).filter(Boolean),
+    skippedInvalidProspectIds: invalidEmails.map((item) => String(item?.id || "").trim()).filter(Boolean),
+    subject: baseSubject,
+    senderEmail,
+    replyToEmail
+  };
 }
 
 async function sendBrevoTransactionalCampaign(config, senderActor = {}, template = {}, prospects = [], attachments = [], signature = {}) {
@@ -18702,9 +18741,12 @@ const server = http.createServer(async (req, res) => {
         senderPhone: "",
         senderCompany: "Kompatible Minds"
       });
+      const previewTemplateBody = runtimeMeta?.jobId
+        ? renderedTemplateBody
+        : removeMarketingUnsubscribeFooterForPreview(renderedTemplateBody);
       const renderedBodyWithSignature = runtimeMeta?.jobId
-        ? appendMarketingSignatureBeforeUnsubscribe(renderedTemplateBody, signature.html || "")
-        : appendMarketingSignatureAfterUnsubscribe(renderedTemplateBody, signature.html || "");
+        ? appendMarketingSignatureBeforeUnsubscribe(previewTemplateBody, signature.html || "")
+        : appendMarketingSignatureAfterUnsubscribe(previewTemplateBody, signature.html || "");
       const renderedBody = restoreBrevoUnsubscribePlaceholder(renderedBodyWithSignature, MARKETING_UNSUBSCRIBE_PREVIEW_URL);
       const hasHtmlBody = /<[^>]+>/.test(renderedBody);
       const textBase = hasHtmlBody ? stripHtmlForText(renderedBody) : renderedBody;
@@ -19453,21 +19495,23 @@ const server = http.createServer(async (req, res) => {
         `?select=id,name,email,company_name,status&company_id=eq.${companyId}&id=in.(${inClause})&limit=1000`
       );
       const prospects = (Array.isArray(prospectRows) ? prospectRows : []).filter((item) => String(item?.status || "").trim().toLowerCase() === "active" && normalizeMarketingEmail(item?.email));
-      if (!prospects.length) throw new Error("No active recipients with valid email addresses were found.");
+      const invalidEmailProspects = prospects.filter((item) => !isValidMarketingRecipientEmail(item?.email));
+      const deliverableProspects = prospects.filter((item) => isValidMarketingRecipientEmail(item?.email));
+      if (!deliverableProspects.length) throw new Error("No active recipients with valid email addresses were found.");
       const sentTodayRows = await supabaseTableFetch(
         "marketing_message_events",
         `?select=id&company_id=eq.${companyId}&event_type=eq.sent&event_at=gte.${encodeURIComponent(new Date(Date.now() - (24 * 60 * 60 * 1000)).toISOString())}&limit=${brevoConfig.dailyCap}`
       ).catch(() => []);
       const sentToday = Array.isArray(sentTodayRows) ? sentTodayRows.length : 0;
       const availableToday = Math.max(0, brevoConfig.dailyCap - sentToday);
-      const scheduledTodayCount = Math.min(prospects.length, availableToday);
+      const scheduledTodayCount = Math.min(deliverableProspects.length, availableToday);
       const sendNowProspects = usesJdAttachment
         ? []
-        : prospects.slice(0, scheduledTodayCount);
+        : deliverableProspects.slice(0, scheduledTodayCount);
       const queuedCount = usesJdAttachment
-        ? prospects.length
-        : Math.max(0, prospects.length - scheduledTodayCount);
-      const hasBackgroundQueue = usesJdAttachment || queuedCount > 0;
+        ? deliverableProspects.length
+        : Math.max(0, deliverableProspects.length - scheduledTodayCount);
+      const hasBackgroundQueue = usesJdAttachment || queuedCount > 0 || invalidEmailProspects.length > 0;
       const companyUsers = await listCompanyUsers(String(actor.companyId || "").trim()).catch(() => []);
       const senderUserId = String(campaign?.sender_user_id || actor.id || "").trim();
       const senderUser = (Array.isArray(companyUsers) ? companyUsers : []).find((item) => String(item?.id || "").trim() === senderUserId) || actor;
@@ -19580,6 +19624,7 @@ const server = http.createServer(async (req, res) => {
           sentNowCount: sendNowProspects.length,
           scheduledTodayCount,
           queuedCount,
+          invalidEmailCount: invalidEmailProspects.length,
           backgroundQueue: hasBackgroundQueue,
           dailyCap: brevoConfig.dailyCap,
           availableToday
@@ -19627,12 +19672,12 @@ const server = http.createServer(async (req, res) => {
         senderPhone: String(actor?.phone || actor?.mobile || "").trim(),
         senderCompany: String(actor?.company_name || actor?.companyName || "").trim()
       });
-      const renderedBody = restoreBrevoUnsubscribePlaceholder(renderMarketingTemplate(bodyText, prospect, {
+      const renderedBody = removeMarketingUnsubscribeFooterForPreview(renderMarketingTemplate(bodyText, prospect, {
         senderName: resolveMarketingSenderName(actor),
         senderEmail: String(actor?.email || "").trim(),
         senderPhone: String(actor?.phone || actor?.mobile || "").trim(),
         senderCompany: String(actor?.company_name || actor?.companyName || "").trim()
-      }), MARKETING_UNSUBSCRIBE_PREVIEW_URL);
+      }));
       const isHtml = /<[^>]+>/.test(renderedBody);
       sendJson(res, 200, {
         ok: true,
