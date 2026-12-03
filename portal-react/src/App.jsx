@@ -8080,16 +8080,6 @@ function CandidateProfileModal({ open, candidate, loading = false, onClose, onOp
     || baseCandidate?.assigned_to_name
     || ""
   ).trim();
-  const candidateDetailReview = baseCandidate?.candidateDetailReview
-    || baseCandidate?.candidate_detail_review
-    || meta?.candidateDetailReview
-    || null;
-  const candidateDetailReviewFields = candidateDetailReview?.fields && typeof candidateDetailReview.fields === "object"
-    ? Object.values(candidateDetailReview.fields).filter((field) => field && typeof field === "object")
-    : [];
-  const applicantSubmittedRows = candidateDetailReviewFields
-    .filter((field) => String(field.submitted || "").trim())
-    .map((field) => [field.label || "Field", field.submitted]);
   const kpiTiles = [
     { label: "Experience", value: linkedAssessment?.totalExperience || baseCandidate?.experience || baseCandidate?.totalExperience || draft?.totalExperience || "-" },
     { label: "Current CTC", value: linkedAssessment?.currentCtc || baseCandidate?.current_ctc || baseCandidate?.currentCtc || draft?.currentCtc || "-" },
@@ -8143,22 +8133,8 @@ function CandidateProfileModal({ open, candidate, loading = false, onClose, onOp
             </div>
           ) : null}
 
-          {applicantSubmittedRows.length ? (
-            <div className="candidate-sheet__section">
-              <div className="candidate-sheet__section-title">Applicant-submitted details</div>
-              <div className="candidate-sheet__rows">
-                {applicantSubmittedRows.map(([label, value], index) => (
-                  <div className="candidate-sheet__row" key={`${label}-${index}`}>
-                    <div className="candidate-sheet__label">{label}</div>
-                    <div className="candidate-sheet__value">{String(value || "-")}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
           <div className="candidate-sheet__section">
-            <div className="candidate-sheet__section-title">{applicantSubmittedRows.length ? "Recruiter saved details" : "Candidate Details"}</div>
+            <div className="candidate-sheet__section-title">Candidate Details</div>
             <div className="candidate-sheet__rows">
               {candidateRows.map(([label, value]) => (
                 <div className="candidate-sheet__row" key={label}>
