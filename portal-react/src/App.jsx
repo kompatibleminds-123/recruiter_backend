@@ -9397,25 +9397,28 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
     await refreshLight(attachToCampaign ? "campaigns" : "prospects");
   }
 
-  async function launchSelectedProspectsNow() {
-    if (!selectedCampaignId) throw new Error("Select campaign first.");
-    const selectedCount = selectedProspectIds.length;
-    const campaignName = String(activeCampaign?.name || "selected campaign").trim();
-    const audienceLabel = selectedCount ? `${selectedCount} selected prospect(s)` : "all contacts already uploaded to this campaign";
+  async function launchSelectedProspectsNow({ campaignId: campaignIdOverride = "", campaignName: campaignNameOverride = "", selectedCount: selectedCountOverride, pendingCount = 0 } = {}) {
+    const campaignId = String(campaignIdOverride || selectedCampaignId || "").trim();
+    if (!campaignId) throw new Error("Select campaign first.");
+    const selectedCount = selectedCountOverride === undefined ? selectedProspectIds.length : Math.max(0, Number(selectedCountOverride || 0));
+    const campaignName = String(campaignNameOverride || activeCampaign?.name || "selected campaign").trim();
+    const audienceLabel = pendingCount
+      ? `${Math.max(0, Number(pendingCount || 0))} pending prospect(s)`
+      : (selectedCount ? `${selectedCount} selected prospect(s)` : "all contacts already uploaded to this campaign");
     const proceed = window.confirm(`Create and send a Brevo campaign to ${audienceLabel} for "${campaignName}"?`);
     if (!proceed) return;
 
     if (selectedCount) {
-      await api(`/company/marketing/campaigns/${encodeURIComponent(selectedCampaignId)}/prospects`, token, "POST", {
+      await api(`/company/marketing/campaigns/${encodeURIComponent(campaignId)}/prospects`, token, "POST", {
         prospectIds: selectedProspectIds
       });
     }
 
-    const sentCampaign = await api(`/company/marketing/campaigns/${encodeURIComponent(selectedCampaignId)}/send-brevo`, token, "POST", {});
+    const sentCampaign = await api(`/company/marketing/campaigns/${encodeURIComponent(campaignId)}/send-brevo`, token, "POST", {});
     const sent = Number(sentCampaign?.recipientCount || 0);
     appendRecentRequestLog({
       source: "launch_selected_now",
-      campaignId: selectedCampaignId,
+      campaignId,
       campaignName,
       recipients: selectedCount,
       sentNow: sent
@@ -9756,7 +9759,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
           <p className="muted">Create candidate campaigns from Database Search or Captured Notes. This page keeps the history, source and delivery record in one place.</p>
           <div className="table-wrap">
             <table className="dashboard-table">
-              <thead><tr><th>Campaign</th><th>Source</th><th>Sender / replies to</th><th>Status</th><th>Recipients</th><th>Sent</th><th>Queued</th><th>Brevo campaign</th><th>Updated</th><th>Actions</th></tr></thead>
+              <thead><tr><th>Campaign</th><th>Source</th><th>Sender / replies to</th><th>Status</th><th>Attached</th><th>Sent</th><th>Pending</th><th>Updated</th><th>Actions</th></tr></thead>
               <tbody>
                 {candidateCampaigns.map((item) => (
                   <tr key={String(item?.id || "")}>
@@ -9767,7 +9770,6 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
                     <td>{Number(item?.stats?.recipients || item?.stats?.total || 0)}</td>
                     <td>{Number(item?.stats?.sent || 0)}</td>
                     <td>{Number(item?.stats?.queued || 0)}</td>
-                    <td>{item?.brevo_campaign_id ? `#${item.brevo_campaign_id}` : "Not sent yet"}</td>
                     <td>{item?.updated_at ? new Date(item.updated_at).toLocaleString() : "-"}</td>
                     <td>
                       <div className="button-row tight">
@@ -9778,10 +9780,10 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
                           <button className="ghost-btn" type="button" disabled={saving} onClick={() => void manageCandidateCampaignQueue(item, "resume")}>Resume queue</button>
                         ) : null}
                         {Number(item?.stats?.queued || 0) > 0 && ["active", "paused"].includes(String(item?.status || "").toLowerCase()) && /transactional/i.test(String(item?.provider || "")) ? (
-                          <button className="ghost-btn" type="button" disabled={saving || String(item?.status || "").toLowerCase() !== "active"} onClick={() => void manageCandidateCampaignQueue(item, "batch")}>{`Send all queued (${Number(item?.stats?.queued || 0)})`}</button>
+                          <button className="ghost-btn" type="button" disabled={saving || String(item?.status || "").toLowerCase() !== "active"} onClick={() => void manageCandidateCampaignQueue(item, "batch")}>{`Send pending (${Number(item?.stats?.queued || 0)})`}</button>
                         ) : null}
                         {Number(item?.stats?.queued || 0) > 0 && ["active", "paused"].includes(String(item?.status || "").toLowerCase()) && !/transactional/i.test(String(item?.provider || "")) ? (
-                          <button className="ghost-btn" type="button" disabled={saving} onClick={() => void manageCandidateCampaignQueue(item, "send")}>Send remaining now</button>
+                          <button className="ghost-btn" type="button" disabled={saving} onClick={() => void manageCandidateCampaignQueue(item, "send")}>{`Send pending (${Number(item?.stats?.queued || 0)})`}</button>
                         ) : null}
                         {Number(item?.stats?.queued || 0) > 0 && ["active", "paused"].includes(String(item?.status || "").toLowerCase()) ? (
                           <button className="ghost-btn" type="button" disabled={saving} onClick={() => void manageCandidateCampaignQueue(item, "cancel")}>Cancel remaining</button>
@@ -10467,7 +10469,9 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
                 <th>Category</th>
                 <th>Sender / replies to</th>
                 <th>Status</th>
+                <th>Attached</th>
                 <th>Sent</th>
+                <th>Pending</th>
                 <th>Bounced</th>
                 <th>Replies</th>
                 <th>Updated</th>
@@ -10481,12 +10485,35 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
                   <td>{item?.category || "-"}</td>
                   <td>{marketingSenderOptions.find((option) => String(option?.id || "") === String(item?.sender_user_id || ""))?.label || "-"}</td>
                   <td>{item?.status || "-"}</td>
+                  <td>{Number(item?.stats?.recipients || 0)}</td>
                   <td>{Number(item?.stats?.sent || 0)}</td>
+                  <td>{Number(item?.stats?.queued || 0)}</td>
                   <td>{Number(item?.stats?.bounced || 0)}</td>
                   <td>{Number(item?.stats?.replies || 0)}</td>
                   <td>{item?.updated_at ? new Date(item.updated_at).toLocaleString() : "-"}</td>
                   <td>
                     <div className="button-row tight">
+                      <button className="ghost-btn" type="button" disabled={!Number(item?.stats?.queued || 0)} onClick={() => {
+                        setSelectedCampaignId(String(item?.id || "").trim());
+                        setQueuePage(1);
+                        setCampaignProspects([]);
+                        setActiveTab("queue");
+                      }}>View pending ({Number(item?.stats?.queued || 0)})</button>
+                      <button className="ghost-btn" type="button" disabled={saving || !Number(item?.stats?.queued || 0) || String(item?.status || "").toLowerCase() !== "active"} onClick={() => void (async () => {
+                        setSaving(true);
+                        try {
+                          await launchSelectedProspectsNow({
+                            campaignId: String(item?.id || "").trim(),
+                            campaignName: String(item?.name || "selected campaign").trim(),
+                            selectedCount: 0,
+                            pendingCount: Number(item?.stats?.queued || 0)
+                          });
+                        } catch (error) {
+                          setErr(error);
+                        } finally {
+                          setSaving(false);
+                        }
+                      })()}>Send pending ({Number(item?.stats?.queued || 0)})</button>
                       <button className="ghost-btn" type="button" onClick={() => startCampaignEdit(item)}>Edit</button>
                       <button className="ghost-btn" type="button" disabled={saving} onClick={() => void duplicateSalesCampaign(item)}>Reuse template</button>
                       <button className="ghost-btn" type="button" onClick={() => void (async () => {
@@ -10514,7 +10541,20 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
       {activeTab === "queue" ? (
       <>
       <Section kicker="Campaign Prospects" title="Campaign Prospect Queue">
-        <p className="muted">Recipients listed below are the actual candidates queued for send in the selected campaign.</p>
+        <p className="muted">Recipients listed below are the actual contacts still pending for the selected campaign. Sent contacts are not shown here and will not be resent.</p>
+        <div className="button-row tight" style={{ marginBottom: 10, flexWrap: "wrap" }}>
+          <label style={{ minWidth: 280 }}>
+            <span>Campaign</span>
+            <select value={selectedCampaignId} onChange={(event) => {
+              setSelectedCampaignId(event.target.value);
+              setQueuePage(1);
+              setCampaignProspects([]);
+            }}>
+              {(campaigns || []).map((campaign) => <option key={`queue-campaign-${campaign?.id || ""}`} value={String(campaign?.id || "")}>{campaign?.name || "Untitled campaign"}</option>)}
+            </select>
+          </label>
+          <button className="ghost-btn" type="button" onClick={() => setActiveTab("campaigns")}>Back to sales campaigns</button>
+        </div>
         <div className="table-wrap">
           <table className="dashboard-table">
             <thead>
@@ -30361,7 +30401,18 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
                 <MultiSelectDropdown label="Sources" options={capturedCandidateOptions.sources} selected={candidateFilters.sources} onToggle={(value) => setCandidateFilters((current) => ({ ...current, sources: value === "__all__" ? [] : current.sources.includes(value) ? current.sources.filter((item) => item !== value) : [...current.sources, value] }))} />
                 {String(state.user?.role || "").toLowerCase() === "admin" ? <MultiSelectDropdown label="Assigned to" options={capturedCandidateOptions.assignedTo} selected={candidateFilters.assignedTo} onToggle={(value) => setCandidateFilters((current) => ({ ...current, assignedTo: value === "__all__" ? [] : current.assignedTo.includes(value) ? current.assignedTo.filter((item) => item !== value) : [...current.assignedTo, value] }))} /> : null}
                 <MultiSelectDropdown label="Captured by" options={capturedCandidateOptions.capturedBy} selected={candidateFilters.capturedBy} onToggle={(value) => setCandidateFilters((current) => ({ ...current, capturedBy: value === "__all__" ? [] : current.capturedBy.includes(value) ? current.capturedBy.filter((item) => item !== value) : [...current.capturedBy, value] }))} />
-                <MultiSelectDropdown label="Outcome" options={capturedCandidateOptions.outcomes} selected={candidateFilters.outcomes} onToggle={(value) => setCandidateFilters((current) => ({ ...current, outcomes: toggleMultiSelectValue(current.outcomes, value, capturedCandidateOptions.outcomes) }))} />
+                <MultiSelectDropdown
+                  label="Outcome"
+                  options={capturedCandidateOptions.outcomes}
+                  selected={candidateFilters.outcomes}
+                  onToggle={(value) => {
+                    const nextOutcomes = toggleMultiSelectValue(candidateFilters.outcomes, value, capturedCandidateOptions.outcomes);
+                    setCandidateFilters((current) => ({ ...current, outcomes: nextOutcomes }));
+                    setCandidateFiltersApplied((current) => ({ ...current, outcomes: nextOutcomes }));
+                    setCapturedPage(1);
+                    setBulkAssignCandidateIds([]);
+                  }}
+                />
                 <MultiSelectDropdown label="State" options={capturedCandidateOptions.activeStates} selected={candidateFilters.activeStates} allowAll={false} emptySummary="All states" onToggle={(value) => setCandidateFilters((current) => ({ ...current, activeStates: current.activeStates.includes(value) ? current.activeStates.filter((item) => item !== value) : [...current.activeStates, value] }))} />
               </div>
               <div className="button-row tight" style={{ marginTop: 8 }}>

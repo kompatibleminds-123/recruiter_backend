@@ -5675,10 +5675,11 @@ async function listCapturedForUser(user, options = {}) {
   const actorIsAdmin = String(user?.role || "").toLowerCase() === "admin";
 
   if (on && companyId) {
-    // Outcomes are saved in contact_attempts. Only the latest attempt for each
-    // candidate is considered, and selected outcomes are combined with OR logic.
+    // Captured cards display candidates.last_contact_outcome. Use that one
+    // canonical value for every selected-outcome comparison: selected A + B
+    // means A OR B, while an empty selection means no outcome restriction.
     const outcomeCandidateIds = filters.outcomes.length
-      ? await resolveCapturedCandidateIdsByLatestOutcome(companyId, filters.outcomes)
+      ? await resolveCapturedCandidateIdsByStoredOutcome(companyId, filters.outcomes)
       : [];
     const baseFilterParts = [
       "select=*",
@@ -8047,8 +8048,10 @@ async function ingestApplicantSubmissionUnlocked(body, req, options = {}) {
     const existingMeta = decodeApplicantMetadata(existing);
     const existingSource = String(existing?.source || "").trim();
     const existingIsInbound = ["website_apply", "hosted_apply", "website_general_profile"].includes(existingSource);
-    const existingConverted = Boolean(existing?.used_in_assessment) || Boolean(String(existing?.assessment_id || existing?.assessmentId || "").trim());
-    const shouldMoveToApplied = isApplyLinkSource && !existingConverted;
+    // A valid JD-link submission starts a fresh Applied workflow even when this
+    // candidate has old assessment history. Assessment rows remain historical;
+    // they must not block ownership or visibility in the link recruiter's inbox.
+    const shouldMoveToApplied = isApplyLinkSource;
     const existingDraft = normalizeJsonObjectInput(existing?.draft_payload || existing?.draftPayload);
     const reviewFields = [
       ["Name", "name", "candidateName"],
@@ -8149,6 +8152,8 @@ async function ingestApplicantSubmissionUnlocked(body, req, options = {}) {
         assigned_jd_id: matchedJob?.id || existing.assigned_jd_id || null,
         assigned_jd_title: matchedJob?.title || payload.jdTitle || existing.assigned_jd_title || null,
         hidden_from_captured: shouldMoveToApplied ? false : existing.hidden_from_captured,
+        used_in_assessment: shouldMoveToApplied ? false : existing.used_in_assessment,
+        assessment_id: shouldMoveToApplied ? null : (existing.assessment_id || existing.assessmentId || null),
         recruiter_context_notes: String(existing.recruiter_context_notes || existing.recruiterContextNotes || "").trim() || null,
         draft_payload: nextDraft,
         phone: preferLatestApplicantValues ? (merged.phone || undefined) : (existing.phone ? undefined : (merged.phone || undefined)),
