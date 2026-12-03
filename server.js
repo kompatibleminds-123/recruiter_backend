@@ -5516,6 +5516,10 @@ async function resolveCapturedCandidateIdsByStoredOutcome(companyId = "", outcom
   ));
 }
 
+async function resolveCapturedCandidateIdsByLatestOutcome(companyId = "", outcomes = []) {
+  return resolveLatestContactAttemptCandidateIdsByOutcome(companyId, outcomes);
+}
+
 function isCapturedCandidateRow(row = {}) {
   const source = String(row?.source || "").trim().toLowerCase();
   return !isInboundApplicantSourceValue(source);
@@ -5671,13 +5675,11 @@ async function listCapturedForUser(user, options = {}) {
   const actorIsAdmin = String(user?.role || "").toLowerCase() === "admin";
 
   if (on && companyId) {
-    // The candidate row stores the latest outcome whenever an attempt is logged.
-    // Filter only on that saved value so one outcome and multiple outcomes follow
-    // the same OR logic and cannot disagree with the outcome shown on the card.
-    const storedOutcomeCandidateIds = filters.outcomes.length
-      ? await resolveCapturedCandidateIdsByStoredOutcome(companyId, filters.outcomes)
+    // Outcomes are saved in contact_attempts. Only the latest attempt for each
+    // candidate is considered, and selected outcomes are combined with OR logic.
+    const outcomeCandidateIds = filters.outcomes.length
+      ? await resolveCapturedCandidateIdsByLatestOutcome(companyId, filters.outcomes)
       : [];
-    const outcomeCandidateIds = Array.from(new Set(storedOutcomeCandidateIds));
     const baseFilterParts = [
       "select=*",
       `company_id=eq.${encodeURIComponent(companyId)}`,
