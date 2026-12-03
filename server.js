@@ -4887,6 +4887,12 @@ function getApplicantAppliedTimestamp(candidate = {}) {
 
 function sanitizeApplicantCandidate(candidate = {}) {
   const meta = decodeApplicantMetadata(candidate);
+  const candidateDetailReview = meta.candidateDetailReview && typeof meta.candidateDetailReview === "object"
+    ? meta.candidateDetailReview
+    : null;
+  const submittedReviewValue = (key, fallback = "") => String(
+    candidateDetailReview?.fields?.[key]?.submitted || fallback || ""
+  ).trim();
   const appliedAt = getApplicantAppliedTimestamp(candidate);
   const applicationSource = String(
     meta.applicationSource
@@ -4915,16 +4921,16 @@ function sanitizeApplicantCandidate(candidate = {}) {
   const currentCvFileRef = getCurrentCandidateCvFileRef(meta);
   return {
     id: String(candidate?.id || "").trim(),
-    candidateName: String(candidate?.name || "").trim(),
-    name: String(candidate?.name || "").trim(),
-    role: String(candidate?.role || candidate?.current_designation || candidate?.currentDesignation || "").trim(),
-    currentCompany: String(candidate?.company || candidate?.current_company || candidate?.currentCompany || "").trim(),
-    company: String(candidate?.company || candidate?.current_company || candidate?.currentCompany || "").trim(),
-    totalExperience: String(candidate?.experience || candidate?.total_experience || candidate?.totalExperience || "").trim(),
-    experience: String(candidate?.experience || candidate?.total_experience || candidate?.totalExperience || "").trim(),
-    location: String(candidate?.location || "").trim(),
-    email: String(candidate?.email || candidate?.email_id || candidate?.emailId || "").trim(),
-    phone: String(candidate?.phone || candidate?.phone_number || candidate?.phoneNumber || "").trim(),
+    candidateName: submittedReviewValue("name", candidate?.name),
+    name: submittedReviewValue("name", candidate?.name),
+    role: submittedReviewValue("role", candidate?.role || candidate?.current_designation || candidate?.currentDesignation),
+    currentCompany: submittedReviewValue("company", candidate?.company || candidate?.current_company || candidate?.currentCompany),
+    company: submittedReviewValue("company", candidate?.company || candidate?.current_company || candidate?.currentCompany),
+    totalExperience: submittedReviewValue("experience", candidate?.experience || candidate?.total_experience || candidate?.totalExperience),
+    experience: submittedReviewValue("experience", candidate?.experience || candidate?.total_experience || candidate?.totalExperience),
+    location: submittedReviewValue("location", candidate?.location),
+    email: submittedReviewValue("email", candidate?.email || candidate?.email_id || candidate?.emailId),
+    phone: submittedReviewValue("phone", candidate?.phone || candidate?.phone_number || candidate?.phoneNumber),
     clientName: String(candidate?.client_name || "").trim(),
     client_name: String(candidate?.client_name || "").trim(),
     jdTitle: String(candidate?.jd_title || candidate?.assigned_jd_title || "").trim(),
@@ -4963,8 +4969,8 @@ function sanitizeApplicantCandidate(candidate = {}) {
     original_assigned_to_name: String(meta.originalAssignedToName || "").trim(),
     movedFromCapturedToApplied: Boolean(meta.movedFromCapturedToApplied),
     moved_from_captured_to_applied: Boolean(meta.movedFromCapturedToApplied),
-    candidateDetailReview: meta.candidateDetailReview && typeof meta.candidateDetailReview === "object" ? meta.candidateDetailReview : null,
-    candidate_detail_review: meta.candidateDetailReview && typeof meta.candidateDetailReview === "object" ? meta.candidateDetailReview : null,
+    candidateDetailReview,
+    candidate_detail_review: candidateDetailReview,
     parseStatus: String(meta.parseStatus || "").trim(),
     lastContactOutcome: String(candidate?.last_contact_outcome || candidate?.lastContactOutcome || "").trim(),
     last_contact_outcome: String(candidate?.last_contact_outcome || candidate?.lastContactOutcome || "").trim(),
@@ -5003,14 +5009,14 @@ function sanitizeApplicantCandidate(candidate = {}) {
     reasonForChange: String(candidate?.reason_of_change || candidate?.reasonForChange || "").trim(),
     reason_of_change: String(candidate?.reason_of_change || candidate?.reasonForChange || "").trim(),
     gender: String(candidate?.gender || "").trim(),
-    highestEducation: String(candidate?.highest_education || candidate?.highestEducation || "").trim(),
-    highest_education: String(candidate?.highest_education || candidate?.highestEducation || "").trim(),
-    currentCtc: String(candidate?.current_ctc || candidate?.currentCtc || "").trim(),
-    current_ctc: String(candidate?.current_ctc || candidate?.currentCtc || "").trim(),
-    expectedCtc: String(candidate?.expected_ctc || candidate?.expectedCtc || "").trim(),
-    expected_ctc: String(candidate?.expected_ctc || candidate?.expectedCtc || "").trim(),
-    noticePeriod: String(candidate?.notice_period || candidate?.noticePeriod || "").trim(),
-    notice_period: String(candidate?.notice_period || candidate?.noticePeriod || "").trim(),
+    highestEducation: submittedReviewValue("highest_education", candidate?.highest_education || candidate?.highestEducation),
+    highest_education: submittedReviewValue("highest_education", candidate?.highest_education || candidate?.highestEducation),
+    currentCtc: submittedReviewValue("current_ctc", candidate?.current_ctc || candidate?.currentCtc),
+    current_ctc: submittedReviewValue("current_ctc", candidate?.current_ctc || candidate?.currentCtc),
+    expectedCtc: submittedReviewValue("expected_ctc", candidate?.expected_ctc || candidate?.expectedCtc),
+    expected_ctc: submittedReviewValue("expected_ctc", candidate?.expected_ctc || candidate?.expectedCtc),
+    noticePeriod: submittedReviewValue("notice_period", candidate?.notice_period || candidate?.noticePeriod),
+    notice_period: submittedReviewValue("notice_period", candidate?.notice_period || candidate?.noticePeriod),
     offerInHand: String(candidate?.offer_in_hand || candidate?.offerInHand || "").trim(),
     offer_in_hand: String(candidate?.offer_in_hand || candidate?.offerInHand || "").trim(),
     lwdOrDoj: String(candidate?.lwd_or_doj || candidate?.lwdOrDoj || "").trim(),
