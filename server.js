@@ -5671,15 +5671,13 @@ async function listCapturedForUser(user, options = {}) {
   const actorIsAdmin = String(user?.role || "").toLowerCase() === "admin";
 
   if (on && companyId) {
-    const allOutcomesSelected = hasEveryCapturedOutcomeSelected(filters.outcomes);
-    const selectedOutcomeKeys = new Set(filters.outcomes.map((item) => normalizeAttemptOutcomeLabel(item).toLowerCase()));
-    const contactAttemptOutcomeCandidateIds = filters.outcomes.length && !allOutcomesSelected
-      ? await resolveLatestContactAttemptCandidateIdsByOutcome(companyId, filters.outcomes)
-      : [];
-    const storedOutcomeCandidateIds = selectedOutcomeKeys.size && !allOutcomesSelected
+    // The candidate row stores the latest outcome whenever an attempt is logged.
+    // Filter only on that saved value so one outcome and multiple outcomes follow
+    // the same OR logic and cannot disagree with the outcome shown on the card.
+    const storedOutcomeCandidateIds = filters.outcomes.length
       ? await resolveCapturedCandidateIdsByStoredOutcome(companyId, filters.outcomes)
       : [];
-    const outcomeCandidateIds = Array.from(new Set([...contactAttemptOutcomeCandidateIds, ...storedOutcomeCandidateIds]));
+    const outcomeCandidateIds = Array.from(new Set(storedOutcomeCandidateIds));
     const baseFilterParts = [
       "select=*",
       `company_id=eq.${encodeURIComponent(companyId)}`,
@@ -5705,7 +5703,7 @@ async function listCapturedForUser(user, options = {}) {
     if (filters.assignedTo.length) baseFilterParts.push(`assigned_to_name=in.(${filters.assignedTo.map((item) => encodeURIComponent(item)).join(",")})`);
     if (filters.capturedBy.length) baseFilterParts.push(`recruiter_name=in.(${filters.capturedBy.map((item) => encodeURIComponent(item)).join(",")})`);
     if (filters.sources.length) baseFilterParts.push(`source=in.(${filters.sources.map((item) => encodeURIComponent(item)).join(",")})`);
-    if (filters.outcomes.length && !allOutcomesSelected) {
+    if (filters.outcomes.length) {
       baseFilterParts.push(buildCapturedAttemptCandidateIdFilterClause(outcomeCandidateIds));
     }
     if (filters.activeStates.length === 1) {
