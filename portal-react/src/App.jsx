@@ -10492,14 +10492,14 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
                   <td>{Number(item?.stats?.replies || 0)}</td>
                   <td>{item?.updated_at ? new Date(item.updated_at).toLocaleString() : "-"}</td>
                   <td>
-                    <div className="button-row tight">
-                      <button className="ghost-btn" type="button" disabled={!Number(item?.stats?.queued || 0)} onClick={() => {
+                    <div className="button-row tight" style={{ flexWrap: "nowrap" }}>
+                      <button className="ghost-btn" style={{ whiteSpace: "nowrap" }} type="button" disabled={!Number(item?.stats?.queued || 0)} onClick={() => {
                         setSelectedCampaignId(String(item?.id || "").trim());
                         setQueuePage(1);
                         setCampaignProspects([]);
                         setActiveTab("queue");
                       }}>View pending ({Number(item?.stats?.queued || 0)})</button>
-                      <button className="ghost-btn" type="button" disabled={saving || !Number(item?.stats?.queued || 0) || String(item?.status || "").toLowerCase() !== "active"} onClick={() => void (async () => {
+                      <button className="ghost-btn" style={{ whiteSpace: "nowrap" }} type="button" disabled={saving || !Number(item?.stats?.queued || 0) || String(item?.status || "").toLowerCase() !== "active"} onClick={() => void (async () => {
                         setSaving(true);
                         try {
                           await launchSelectedProspectsNow({

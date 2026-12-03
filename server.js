@@ -18969,16 +18969,23 @@ const server = http.createServer(async (req, res) => {
       ].filter(Boolean).join("&");
       const events = await supabaseTableFetch(
         "marketing_message_events",
-        `?select=campaign_id,event_type&company_id=eq.${companyId}${eventDateFilters ? `&${eventDateFilters}` : ""}&limit=10000`
+        `?select=campaign_id,prospect_id,event_type&company_id=eq.${companyId}${eventDateFilters ? `&${eventDateFilters}` : ""}&limit=10000`
       ).catch(() => []);
       const byCampaign = {};
+      const sentProspectIdsByCampaign = new Map();
       (Array.isArray(events) ? events : []).forEach((row) => {
         const id = String(row?.campaign_id || "").trim();
         if (!id) return;
         const type = String(row?.event_type || "").trim().toLowerCase();
         if (!byCampaign[id]) byCampaign[id] = { sent: 0, bounced: 0, replies: 0, total: 0 };
         byCampaign[id].total += 1;
-        if (type === "sent") byCampaign[id].sent += 1;
+        if (type === "sent") {
+          const prospectId = String(row?.prospect_id || "").trim();
+          if (prospectId) {
+            if (!sentProspectIdsByCampaign.has(id)) sentProspectIdsByCampaign.set(id, new Set());
+            sentProspectIdsByCampaign.get(id).add(prospectId);
+          }
+        }
         if (type === "bounce" || type === "bounced" || type === "failed") byCampaign[id].bounced += 1;
         if (type === "reply" || type === "replied") byCampaign[id].replies += 1;
       });
@@ -18990,17 +18997,24 @@ const server = http.createServer(async (req, res) => {
       (Array.isArray(queueRows) ? queueRows : []).forEach((row) => {
         const id = String(row?.campaign_id || "").trim();
         if (!id) return;
-        if (!queueByCampaign[id]) queueByCampaign[id] = { recipients: 0, queued: 0, cancelled: 0 };
+        if (!queueByCampaign[id]) queueByCampaign[id] = { recipients: 0, queued: 0, cancelled: 0, sent: 0 };
         queueByCampaign[id].recipients += 1;
         const state = String(row?.state || "").trim().toLowerCase();
-        if (state === "ready") queueByCampaign[id].queued += 1;
+        const prospectId = String(row?.prospect_id || "").trim();
+        if (!sentProspectIdsByCampaign.has(id)) sentProspectIdsByCampaign.set(id, new Set());
+        const sentProspectIds = sentProspectIdsByCampaign.get(id);
+        if (state === "sent" && prospectId) sentProspectIds.add(prospectId);
+        if (state === "ready" && !sentProspectIds.has(prospectId)) queueByCampaign[id].queued += 1;
         if (state === "cancelled") queueByCampaign[id].cancelled += 1;
+      });
+      Object.entries(queueByCampaign).forEach(([campaignId, stats]) => {
+        stats.sent = sentProspectIdsByCampaign.get(campaignId)?.size || 0;
       });
       const nextItems = (Array.isArray(items) ? items : []).map((item) => ({
         ...item,
         stats: {
           ...(byCampaign[String(item?.id || "").trim()] || { sent: 0, bounced: 0, replies: 0, total: 0 }),
-          ...(queueByCampaign[String(item?.id || "").trim()] || { recipients: 0, queued: 0, cancelled: 0 })
+          ...(queueByCampaign[String(item?.id || "").trim()] || { recipients: 0, queued: 0, cancelled: 0, sent: 0 })
         }
       }));
       sendJson(res, 200, { ok: true, result: { items: nextItems, dateFilter: { dateFrom, dateTo } } });
@@ -19136,7 +19150,7 @@ const server = http.createServer(async (req, res) => {
         }));
       if (links.length) {
         await supabaseTableFetch("marketing_campaign_prospects", "?on_conflict=campaign_id,prospect_id&select=id", {
-          method: "POST", body: links, prefer: "resolution=merge-duplicates,return=minimal"
+          method: "POST", body: links, prefer: "resolution=ignore-duplicates,return=minimal"
         });
       }
       sendJson(res, 200, { ok: true, result: { campaign: duplicate, copiedRecipients: links.length, copiedTemplate: Boolean(template) } });
@@ -19237,7 +19251,7 @@ const server = http.createServer(async (req, res) => {
       const saved = await supabaseTableFetch("marketing_campaign_prospects", "?on_conflict=campaign_id,prospect_id&select=*", {
         method: "POST",
         body: links,
-        prefer: "resolution=merge-duplicates,return=representation"
+        prefer: "resolution=ignore-duplicates,return=representation"
       });
       sendJson(res, 200, { ok: true, result: { linked: Array.isArray(saved) ? saved.length : 0 } });
     } catch (error) {
@@ -19392,7 +19406,7 @@ const server = http.createServer(async (req, res) => {
         prospect_id: String(prospect.id || "").trim(), state: "ready", created_at: now, updated_at: now
       })).filter((item) => item.prospect_id);
       const saved = links.length ? await supabaseTableFetch("marketing_campaign_prospects", "?on_conflict=campaign_id,prospect_id&select=id", {
-        method: "POST", body: links, prefer: "resolution=merge-duplicates,return=representation"
+        method: "POST", body: links, prefer: "resolution=ignore-duplicates,return=representation"
       }) : [];
       sendJson(res, 200, { ok: true, result: { category, matched: matches.length, linked: Array.isArray(saved) ? saved.length : 0 } });
     } catch (error) {
@@ -19587,7 +19601,7 @@ const server = http.createServer(async (req, res) => {
         ? await supabaseTableFetch("marketing_campaign_prospects", "?on_conflict=campaign_id,prospect_id&select=id", {
           method: "POST",
           body: links,
-          prefer: "resolution=merge-duplicates,return=representation"
+          prefer: "resolution=ignore-duplicates,return=representation"
         }).catch(() => [])
         : [];
       sendJson(res, 200, {
@@ -19651,7 +19665,23 @@ const server = http.createServer(async (req, res) => {
         `?select=id,prospect_id&company_id=eq.${companyId}&campaign_id=eq.${encodeURIComponent(campaignId)}&state=eq.ready&limit=1000`
       );
       const safeQueueRows = Array.isArray(queueRows) ? queueRows : [];
-      const prospectIds = Array.from(new Set(safeQueueRows.map((row) => String(row?.prospect_id || "").trim()).filter(Boolean)));
+      const historicalSentRows = await supabaseTableFetch(
+        "marketing_message_events",
+        `?select=prospect_id&company_id=eq.${companyId}&campaign_id=eq.${encodeURIComponent(campaignId)}&event_type=eq.sent&limit=10000`
+      ).catch(() => []);
+      const historicalSentProspectIds = new Set(
+        (Array.isArray(historicalSentRows) ? historicalSentRows : [])
+          .map((row) => String(row?.prospect_id || "").trim())
+          .filter(Boolean)
+      );
+      const restoredSentRows = safeQueueRows.filter((row) => historicalSentProspectIds.has(String(row?.prospect_id || "").trim()));
+      await Promise.all(restoredSentRows.map((row) => supabaseTableFetch(
+        "marketing_campaign_prospects",
+        `?id=eq.${encodeURIComponent(String(row?.id || ""))}&company_id=eq.${companyId}&select=*`,
+        { method: "PATCH", body: { state: "sent", updated_at: toIsoNow() }, prefer: "return=minimal" }
+      )));
+      const pendingQueueRows = safeQueueRows.filter((row) => !historicalSentProspectIds.has(String(row?.prospect_id || "").trim()));
+      const prospectIds = Array.from(new Set(pendingQueueRows.map((row) => String(row?.prospect_id || "").trim()).filter(Boolean)));
       if (!prospectIds.length) throw new Error("No selected recipients are ready for this campaign.");
       const inClause = prospectIds.map((id) => `"${id.replace(/"/g, "")}"`).join(",");
       const prospectRows = await supabaseTableFetch(
@@ -19760,7 +19790,7 @@ const server = http.createServer(async (req, res) => {
           .map((id) => String(id || "").trim())
           .filter(Boolean)
       );
-      await Promise.all(safeQueueRows.filter((row) => recipientIdSet.has(String(row?.prospect_id || "").trim())).map(async (row) => {
+      await Promise.all(pendingQueueRows.filter((row) => recipientIdSet.has(String(row?.prospect_id || "").trim())).map(async (row) => {
         await supabaseTableFetch("marketing_campaign_prospects", `?id=eq.${encodeURIComponent(String(row.id || ""))}&select=*`, {
           method: "PATCH",
           body: { state: "sent", last_sent_at: now, updated_at: now },
