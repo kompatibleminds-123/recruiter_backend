@@ -6458,6 +6458,47 @@ async function listBrevoSentAudienceEmails(config, campaignName) {
   return { emails, listCount: listIds.size };
 }
 
+async function listBrevoCampaignDeliveryHistory(config, campaignNames = []) {
+  const requestedNames = new Set((Array.isArray(campaignNames) ? campaignNames : [])
+    .map((name) => `RecruitDesk · ${String(name || "").trim()}`)
+    .filter((name) => name !== "RecruitDesk · "));
+  const deliveries = new Map(Array.from(requestedNames).map((name) => [name, { sent: 0, emails: new Set(), listIds: new Set() }]));
+  if (!deliveries.size) return deliveries;
+  for (let offset = 0; offset < 1000; offset += 100) {
+    const page = await callBrevoCandidateCampaignApi(config, `/emailCampaigns?limit=100&offset=${offset}&statistics=globalStats`, undefined, { method: "GET" });
+    const items = Array.isArray(page?.campaigns) ? page.campaigns : [];
+    items.forEach((item) => {
+      if (String(item?.status || "").trim().toLowerCase() !== "sent") return;
+      const name = String(item?.name || "").trim();
+      const delivery = deliveries.get(name);
+      if (!delivery) return;
+      const globalStats = item?.statistics?.globalStats || item?.statistics?.global_stats || {};
+      const sent = Math.max(0, Number(globalStats?.sent || 0));
+      delivery.sent += sent;
+      const recipients = item?.recipients || {};
+      [...(Array.isArray(recipients?.listIds) ? recipients.listIds : []), ...(Array.isArray(recipients?.lists) ? recipients.lists : [])]
+        .forEach((value) => {
+          const listId = Number(value?.id || value || 0);
+          if (listId) delivery.listIds.add(listId);
+        });
+    });
+    if (items.length < 100) break;
+  }
+  const deliveryNamesByListId = new Map();
+  deliveries.forEach((delivery, name) => delivery.listIds.forEach((listId) => {
+    if (!deliveryNamesByListId.has(listId)) deliveryNamesByListId.set(listId, new Set());
+    deliveryNamesByListId.get(listId).add(name);
+  }));
+  for (const [listId, names] of deliveryNamesByListId.entries()) {
+    const contacts = await listBrevoAudienceContacts(config, listId);
+    contacts.forEach((contact) => {
+      const email = normalizeMarketingEmail(contact?.email || "");
+      if (email) names.forEach((name) => deliveries.get(name)?.emails.add(email));
+    });
+  }
+  return deliveries;
+}
+
 async function ensureBrevoRecruitDeskContactAttributes(config) {
   for (const attributeName of ["RD_NAME", "RD_FIRST_NAME", "RD_COMPANY"]) {
     try {
@@ -18800,7 +18841,7 @@ const server = http.createServer(async (req, res) => {
             {
               method: "POST",
               body: payloadChunk,
-              prefer: "resolution=merge-duplicates,return=representation"
+            prefer: "resolution=ignore-duplicates,return=representation"
             }
           );
           if (Array.isArray(savedChunk) && savedChunk.length) insertedRows.push(...savedChunk);
@@ -18872,7 +18913,7 @@ const server = http.createServer(async (req, res) => {
             const linked = await supabaseTableFetch("marketing_campaign_prospects", "?on_conflict=campaign_id,prospect_id&select=id", {
               method: "POST",
               body: linksChunk,
-              prefer: "resolution=merge-duplicates,return=representation"
+              prefer: "resolution=ignore-duplicates,return=representation"
             }).catch(() => []);
             campaignLinked += Array.isArray(linked) ? linked.length : 0;
           }
@@ -19056,12 +19097,51 @@ const server = http.createServer(async (req, res) => {
       Object.entries(queueByCampaign).forEach(([campaignId, stats]) => {
         stats.sent = sentProspectIdsByCampaign.get(campaignId)?.size || 0;
       });
+      const salesCampaignNames = (Array.isArray(items) ? items : [])
+        .filter((item) => String(item?.source || "").trim().toLowerCase() === "marketing_portal")
+        .map((item) => String(item?.name || "").trim())
+        .filter(Boolean);
+      let brevoDeliveryByName = new Map();
+      let brevoStatsAvailable = false;
+      const brevoConfig = getBrevoCandidateCampaignConfig();
+      if (brevoConfig.enabled) {
+        try {
+          brevoDeliveryByName = await listBrevoCampaignDeliveryHistory(brevoConfig, salesCampaignNames);
+          brevoStatsAvailable = true;
+        } catch {}
+      }
+      const pendingCounts = new Map(await Promise.all((Array.isArray(items) ? items : []).map(async (item) => {
+        const campaignId = String(item?.id || "").trim();
+        if (!campaignId) return [campaignId, 0];
+        const pendingRows = await supabaseTableFetch(
+          "marketing_campaign_prospects",
+          `?select=prospect_id&company_id=eq.${companyId}&campaign_id=eq.${encodeURIComponent(campaignId)}&state=eq.ready&limit=5000`
+        ).catch(() => []);
+        const readyRows = Array.isArray(pendingRows) ? pendingRows : [];
+        const isSalesCampaign = String(item?.source || "").trim().toLowerCase() === "marketing_portal";
+        const delivery = brevoDeliveryByName.get(`RecruitDesk · ${String(item?.name || "").trim()}`);
+        if (!isSalesCampaign || !brevoStatsAvailable || !delivery?.emails?.size || !readyRows.length) return [campaignId, readyRows.length];
+        const prospectIds = Array.from(new Set(readyRows.map((row) => String(row?.prospect_id || "").trim()).filter(Boolean)));
+        const prospects = prospectIds.length
+          ? await supabaseTableFetch("marketing_prospects", `?select=id,email&company_id=eq.${companyId}&id=in.(${prospectIds.map((id) => `\"${id.replace(/\"/g, "")}\"`).join(",")})&limit=5000`).catch(() => [])
+          : [];
+        const emailByProspectId = new Map((Array.isArray(prospects) ? prospects : []).map((prospect) => [String(prospect?.id || "").trim(), normalizeMarketingEmail(prospect?.email || "")]));
+        return [campaignId, readyRows.filter((row) => !delivery.emails.has(emailByProspectId.get(String(row?.prospect_id || "").trim()) || "")).length];
+      })));
       const nextItems = (Array.isArray(items) ? items : []).map((item) => ({
         ...item,
-        stats: {
-          ...(byCampaign[String(item?.id || "").trim()] || { sent: 0, bounced: 0, replies: 0, total: 0 }),
-          ...(queueByCampaign[String(item?.id || "").trim()] || { recipients: 0, queued: 0, cancelled: 0, sent: 0 })
-        }
+        stats: (() => {
+          const campaignId = String(item?.id || "").trim();
+          const localStats = queueByCampaign[campaignId] || { recipients: 0, queued: 0, cancelled: 0, sent: 0 };
+          const isSalesCampaign = String(item?.source || "").trim().toLowerCase() === "marketing_portal";
+          const brevoName = `RecruitDesk · ${String(item?.name || "").trim()}`;
+          return {
+            ...(byCampaign[campaignId] || { sent: 0, bounced: 0, replies: 0, total: 0 }),
+            ...localStats,
+            sent: isSalesCampaign ? (brevoStatsAvailable ? (brevoDeliveryByName.get(brevoName)?.sent || 0) : null) : localStats.sent,
+            queued: pendingCounts.get(campaignId) || 0
+          };
+        })()
       }));
       sendJson(res, 200, { ok: true, result: { items: nextItems, dateFilter: { dateFrom, dateTo } } });
     } catch (error) {
@@ -19319,7 +19399,7 @@ const server = http.createServer(async (req, res) => {
       const offset = (page - 1) * limit;
       const rows = await supabaseTableFetch(
         "marketing_campaign_prospects",
-        `?select=id,state,last_sent_at,updated_at,prospect_id&company_id=eq.${companyId}&campaign_id=eq.${campaignId}&order=updated_at.desc&offset=${offset}&limit=${limit}`
+        `?select=id,state,last_sent_at,updated_at,prospect_id&company_id=eq.${companyId}&campaign_id=eq.${campaignId}&state=eq.ready&order=updated_at.desc&limit=5000`
       );
       const queueRows = Array.isArray(rows) ? rows : [];
       const prospectIds = Array.from(new Set(queueRows.map((row) => String(row?.prospect_id || "").trim()).filter(Boolean)));
@@ -19336,7 +19416,17 @@ const server = http.createServer(async (req, res) => {
           prospectMap.set(id, item);
         });
       }
-      const items = queueRows.map((row) => ({
+      let visibleQueueRows = queueRows;
+      if (String(campaignAccess?.source || "").trim().toLowerCase() === "marketing_portal") {
+        const brevoConfig = getBrevoCandidateCampaignConfig();
+        if (brevoConfig.enabled) {
+          const delivery = await listBrevoSentAudienceEmails(brevoConfig, campaignAccess?.name || "").catch(() => null);
+          if (delivery?.emails?.size) {
+            visibleQueueRows = queueRows.filter((row) => !delivery.emails.has(normalizeMarketingEmail(prospectMap.get(String(row?.prospect_id || "").trim())?.email || "")));
+          }
+        }
+      }
+      const items = visibleQueueRows.slice(offset, offset + limit).map((row) => ({
         id: row?.id,
         state: String(row?.state || "").trim(),
         lastSentAt: String(row?.last_sent_at || "").trim(),
@@ -19344,7 +19434,7 @@ const server = http.createServer(async (req, res) => {
         prospectId: String(row?.prospect_id || "").trim(),
         prospect: prospectMap.get(String(row?.prospect_id || "").trim()) || null
       }));
-      sendJson(res, 200, { ok: true, result: { items, page, limit, hasMore: items.length >= limit } });
+      sendJson(res, 200, { ok: true, result: { items, page, limit, hasMore: visibleQueueRows.length > offset + limit } });
     } catch (error) {
       sendJson(res, 400, { ok: false, error: String(error?.message || error) });
     }
@@ -19781,8 +19871,13 @@ const server = http.createServer(async (req, res) => {
         `?select=id,name,email,company_name,status&company_id=eq.${companyId}&id=in.(${inClause})&limit=1000`
       );
       const prospects = (Array.isArray(prospectRows) ? prospectRows : []).filter((item) => String(item?.status || "").trim().toLowerCase() === "active" && normalizeMarketingEmail(item?.email));
+      let brevoDeliveredEmails = new Set();
+      if (String(campaign?.source || "").trim().toLowerCase() === "marketing_portal" && !usesJdAttachment) {
+        const delivery = await listBrevoSentAudienceEmails(brevoConfig, campaign?.name || "").catch(() => null);
+        if (delivery?.emails?.size) brevoDeliveredEmails = delivery.emails;
+      }
       const invalidEmailProspects = prospects.filter((item) => !isValidMarketingRecipientEmail(item?.email));
-      const deliverableProspects = prospects.filter((item) => isValidMarketingRecipientEmail(item?.email));
+      const deliverableProspects = prospects.filter((item) => isValidMarketingRecipientEmail(item?.email) && !brevoDeliveredEmails.has(normalizeMarketingEmail(item?.email || "")));
       if (!deliverableProspects.length) throw new Error("No active recipients with valid email addresses were found.");
       const sentTodayRows = await supabaseTableFetch(
         "marketing_message_events",

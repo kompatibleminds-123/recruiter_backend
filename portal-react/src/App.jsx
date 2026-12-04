@@ -10469,9 +10469,8 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
                 <th>Category</th>
                 <th>Sender / replies to</th>
                 <th>Status</th>
-                <th>Attached</th>
-                <th>Sent</th>
-                <th>Pending</th>
+                <th>Sent via Brevo</th>
+                <th>Pending now</th>
                 <th>Bounced</th>
                 <th>Replies</th>
                 <th>Updated</th>
@@ -10485,8 +10484,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
                   <td>{item?.category || "-"}</td>
                   <td>{marketingSenderOptions.find((option) => String(option?.id || "") === String(item?.sender_user_id || ""))?.label || "-"}</td>
                   <td>{item?.status || "-"}</td>
-                  <td>{Number(item?.stats?.recipients || 0)}</td>
-                  <td>{Number(item?.stats?.sent || 0)}</td>
+                  <td>{item?.stats?.sent == null ? "—" : Number(item.stats.sent || 0)}</td>
                   <td>{Number(item?.stats?.queued || 0)}</td>
                   <td>{Number(item?.stats?.bounced || 0)}</td>
                   <td>{Number(item?.stats?.replies || 0)}</td>
@@ -10531,7 +10529,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
                   </td>
                 </tr>
               ))}
-              {!filteredSalesCampaigns.length ? <tr><td colSpan="9"><div className="empty-state compact-empty">{salesCampaigns.length ? "No sales campaigns match this filter." : "No sales campaigns yet."}</div></td></tr> : null}
+              {!filteredSalesCampaigns.length ? <tr><td colSpan="10"><div className="empty-state compact-empty">{salesCampaigns.length ? "No sales campaigns match this filter." : "No sales campaigns yet."}</div></td></tr> : null}
             </tbody>
           </table>
         </div>
