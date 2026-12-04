@@ -9434,21 +9434,6 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
     await refreshLight("campaigns");
   }
 
-  async function repairSalesCampaignHistory(campaign) {
-    const campaignId = String(campaign?.id || "").trim();
-    if (!campaignId) throw new Error("Campaign is required.");
-    const proceed = window.confirm(`Repair the sent and pending counts for "${campaign?.name || "this campaign"}" from Brevo's sent audience lists? This will not send email or delete contacts.`);
-    if (!proceed) return;
-    setSaving(true);
-    try {
-      const result = await api(`/company/marketing/campaigns/${encodeURIComponent(campaignId)}/sync-brevo`, token, "POST", {});
-      setOk(`History repaired. Attached: ${Number(result?.attached || 0)} · Sent: ${Number(result?.markedSent || 0)} · Pending: ${Number(result?.pending || 0)}.`);
-      await refreshLight("campaigns");
-    } finally {
-      setSaving(false);
-    }
-  }
-
   async function sendActiveCampaignSample() {
     if (!activeCampaign || !activeCampaignTemplate) throw new Error("Select a campaign with an email template first.");
     const recipientEmail = String(campaignSampleRecipientEmail || "").trim();
@@ -10508,7 +10493,6 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
                   <td>{item?.updated_at ? new Date(item.updated_at).toLocaleString() : "-"}</td>
                   <td>
                     <div className="button-row tight" style={{ flexWrap: "nowrap" }}>
-                      {Number(item?.stats?.sent || 0) > 0 && Number(item?.stats?.queued || 0) > 0 ? <button className="ghost-btn" style={{ whiteSpace: "nowrap" }} type="button" disabled={saving} onClick={() => void repairSalesCampaignHistory(item).catch(setErr)}>Repair history</button> : null}
                       <button className="ghost-btn" style={{ whiteSpace: "nowrap" }} type="button" disabled={!Number(item?.stats?.queued || 0)} onClick={() => {
                         setSelectedCampaignId(String(item?.id || "").trim());
                         setQueuePage(1);
