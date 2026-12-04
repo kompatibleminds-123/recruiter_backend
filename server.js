@@ -6426,11 +6426,11 @@ async function listBrevoAudienceContacts(config, listId) {
 
 async function listBrevoSentAudienceEmails(config, campaignName) {
   const campaigns = [];
-  for (let offset = 0; offset < 1000; offset += 500) {
-    const page = await callBrevoCandidateCampaignApi(config, `/emailCampaigns?limit=500&offset=${offset}`, undefined, { method: "GET" });
+  for (let offset = 0; offset < 1000; offset += 100) {
+    const page = await callBrevoCandidateCampaignApi(config, `/emailCampaigns?limit=100&offset=${offset}`, undefined, { method: "GET" });
     const items = Array.isArray(page?.campaigns) ? page.campaigns : [];
     campaigns.push(...items);
-    if (items.length < 500) break;
+    if (items.length < 100) break;
   }
   const expectedName = `RecruitDesk · ${String(campaignName || "").trim()}`;
   const listIds = new Set();
