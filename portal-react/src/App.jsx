@@ -23742,9 +23742,8 @@ function PortalApp({ token, onLogout }) {
     const attachProspectIds = Array.isArray(result?.attachProspectIds)
       ? result.attachProspectIds.map((id) => String(id || "").trim()).filter(Boolean)
       : [];
-    if (attachProspectIds.length !== expectedRecipientCount) {
-      throw new Error(`Recipients were not attached. Selected: ${confirmationCount}; valid: ${validCount}; unique recipients: ${expectedRecipientCount}; attached: ${attachProspectIds.length}. No email was sent.`);
-    }
+    const unresolvedRecipients = Math.max(0, Number(result?.unresolvedRecipients || expectedRecipientCount - attachProspectIds.length));
+    if (!attachProspectIds.length) throw new Error(`No recipients were attached. Selected: ${confirmationCount}; valid: ${validCount}; unique recipients: ${expectedRecipientCount}. No email was sent.`);
     if (attachProspectIds.length) {
       await api(`/company/marketing/campaigns/${encodeURIComponent(selectedCampaignId)}/prospects`, token, "POST", {
         prospectIds: attachProspectIds
@@ -23765,9 +23764,9 @@ function PortalApp({ token, onLogout }) {
     const immediatelySentCount = Number(immediateJdSend?.sent || 0);
     const remainingCount = Math.max(0, queuedCount - immediatelySentCount);
     const deliveryMessage = backgroundDeliveryStarted
-      ? `Campaign created. Selected: ${confirmationCount} | Attached: ${attachProspectIds.length} | JD delivery started in the background. Refresh Campaigns shortly for sent and remaining counts.`
+      ? `Campaign created. Selected: ${confirmationCount} | Attached: ${attachProspectIds.length}${unresolvedRecipients ? ` | Skipped: ${unresolvedRecipients}` : ""} | JD delivery started in the background. Refresh Campaigns shortly for sent and remaining counts.`
       : immediateJdSend
-      ? `Campaign created. Selected: ${confirmationCount} | Attached: ${attachProspectIds.length} | Sent now: ${immediatelySentCount}${remainingCount ? ` | Queued: ${remainingCount}` : " | Nothing queued"}.`
+      ? `Campaign created. Selected: ${confirmationCount} | Attached: ${attachProspectIds.length}${unresolvedRecipients ? ` | Skipped: ${unresolvedRecipients}` : ""} | Sent now: ${immediatelySentCount}${remainingCount ? ` | Queued: ${remainingCount}` : " | Nothing queued"}.`
       : backgroundQueue
       ? `Campaign created. Selected: ${confirmationCount} | Attached: ${attachProspectIds.length} | Sent now: 0 | Queued: ${queuedCount}.`
       : isTransactionalJdSend

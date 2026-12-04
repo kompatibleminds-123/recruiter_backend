@@ -19708,10 +19708,17 @@ const server = http.createServer(async (req, res) => {
         createdCampaignOnlyProspects = Array.isArray(inserted) ? inserted.length : 0;
       }
 
-      const resolvedRows = await supabaseTableFetch(
-        "marketing_prospects",
-        `?select=id,email&company_id=eq.${companyId}&limit=5000`
-      );
+      const resolvedRows = [];
+      for (let index = 0; index < emailKeys.length; index += 100) {
+        const emailChunk = emailKeys.slice(index, index + 100);
+        if (!emailChunk.length) continue;
+        const inClause = emailChunk.map((email) => `"${String(email || "").replace(/"/g, "")}"`).join(",");
+        const rows = await supabaseTableFetch(
+          "marketing_prospects",
+          `?select=id,email&company_id=eq.${companyId}&email=in.(${inClause})&limit=100`
+        ).catch(() => []);
+        if (Array.isArray(rows)) resolvedRows.push(...rows);
+      }
       const resolvedByEmail = new Map();
       (Array.isArray(resolvedRows) ? resolvedRows : []).forEach((row) => {
         const key = normalizeMarketingEmail(row?.email || "");
@@ -19721,9 +19728,7 @@ const server = http.createServer(async (req, res) => {
         .map((row) => String(resolvedByEmail.get(String(row.email || "").toLowerCase())?.id || "").trim())
         .filter(Boolean);
       const uniqueAttachIds = Array.from(new Set(attachProspectIds.filter(Boolean)));
-      if (uniqueAttachIds.length !== emailKeys.length) {
-        throw new Error(`Could not resolve all campaign recipients. Valid: ${normalized.length}; unique emails: ${emailKeys.length}; resolved: ${uniqueAttachIds.length}.`);
-      }
+      if (!uniqueAttachIds.length) throw new Error("No campaign recipients could be resolved. Please refresh and try again.");
       const links = uniqueAttachIds.map((prospectId) => ({
         id: crypto.randomUUID(),
         company_id: actor.companyId,
@@ -19749,7 +19754,8 @@ const server = http.createServer(async (req, res) => {
           createdCampaignOnlyProspects,
           reusedExistingProspects: Math.max(0, normalized.length - createdCampaignOnlyProspects),
           campaignLinked: Array.isArray(linked) ? linked.length : 0,
-          attachProspectIds: uniqueAttachIds
+          attachProspectIds: uniqueAttachIds,
+          unresolvedRecipients: Math.max(0, emailKeys.length - uniqueAttachIds.length)
         }
       });
     } catch (error) {
