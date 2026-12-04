@@ -19078,24 +19078,42 @@ const server = http.createServer(async (req, res) => {
       });
       const queueRows = await supabaseTableFetch(
         "marketing_campaign_prospects",
-        `?select=campaign_id,state&company_id=eq.${companyId}&limit=10000`
+        `?select=campaign_id,prospect_id,state&company_id=eq.${companyId}&limit=10000`
       ).catch(() => []);
       const queueByCampaign = {};
       (Array.isArray(queueRows) ? queueRows : []).forEach((row) => {
         const id = String(row?.campaign_id || "").trim();
-        if (!id) return;
-        if (!queueByCampaign[id]) queueByCampaign[id] = { recipients: 0, queued: 0, cancelled: 0, sent: 0 };
-        queueByCampaign[id].recipients += 1;
-        const state = String(row?.state || "").trim().toLowerCase();
         const prospectId = String(row?.prospect_id || "").trim();
+        if (!id || !prospectId) return;
+        if (!queueByCampaign[id]) {
+          queueByCampaign[id] = {
+            recipients: 0,
+            queued: 0,
+            cancelled: 0,
+            sent: 0,
+            recipientIds: new Set(),
+            readyRecipientIds: new Set(),
+            cancelledRecipientIds: new Set()
+          };
+        }
+        const stats = queueByCampaign[id];
+        const state = String(row?.state || "").trim().toLowerCase();
+        stats.recipientIds.add(prospectId);
         if (!sentProspectIdsByCampaign.has(id)) sentProspectIdsByCampaign.set(id, new Set());
         const sentProspectIds = sentProspectIdsByCampaign.get(id);
         if (state === "sent" && prospectId) sentProspectIds.add(prospectId);
-        if (state === "ready" && !sentProspectIds.has(prospectId)) queueByCampaign[id].queued += 1;
-        if (state === "cancelled") queueByCampaign[id].cancelled += 1;
+        if (state === "ready") stats.readyRecipientIds.add(prospectId);
+        if (state === "cancelled") stats.cancelledRecipientIds.add(prospectId);
       });
       Object.entries(queueByCampaign).forEach(([campaignId, stats]) => {
-        stats.sent = sentProspectIdsByCampaign.get(campaignId)?.size || 0;
+        const sentProspectIds = sentProspectIdsByCampaign.get(campaignId) || new Set();
+        stats.recipients = stats.recipientIds.size;
+        stats.sent = sentProspectIds.size;
+        stats.queued = Array.from(stats.readyRecipientIds).filter((prospectId) => !sentProspectIds.has(prospectId)).length;
+        stats.cancelled = stats.cancelledRecipientIds.size;
+        delete stats.recipientIds;
+        delete stats.readyRecipientIds;
+        delete stats.cancelledRecipientIds;
       });
       const salesCampaignNames = (Array.isArray(items) ? items : [])
         .filter((item) => String(item?.source || "").trim().toLowerCase() === "marketing_portal")
@@ -19113,12 +19131,13 @@ const server = http.createServer(async (req, res) => {
       const pendingCounts = new Map(await Promise.all((Array.isArray(items) ? items : []).map(async (item) => {
         const campaignId = String(item?.id || "").trim();
         if (!campaignId) return [campaignId, 0];
+        const isSalesCampaign = String(item?.source || "").trim().toLowerCase() === "marketing_portal";
+        if (!isSalesCampaign) return [campaignId, null];
         const pendingRows = await supabaseTableFetch(
           "marketing_campaign_prospects",
           `?select=prospect_id&company_id=eq.${companyId}&campaign_id=eq.${encodeURIComponent(campaignId)}&state=eq.ready&limit=5000`
         ).catch(() => []);
         const readyRows = Array.isArray(pendingRows) ? pendingRows : [];
-        const isSalesCampaign = String(item?.source || "").trim().toLowerCase() === "marketing_portal";
         const delivery = brevoDeliveryByName.get(`RecruitDesk · ${String(item?.name || "").trim()}`);
         if (!isSalesCampaign || !brevoStatsAvailable || !delivery?.emails?.size || !readyRows.length) return [campaignId, readyRows.length];
         const prospectIds = Array.from(new Set(readyRows.map((row) => String(row?.prospect_id || "").trim()).filter(Boolean)));
@@ -19139,7 +19158,7 @@ const server = http.createServer(async (req, res) => {
             ...(byCampaign[campaignId] || { sent: 0, bounced: 0, replies: 0, total: 0 }),
             ...localStats,
             sent: isSalesCampaign ? (brevoStatsAvailable ? (brevoDeliveryByName.get(brevoName)?.sent || 0) : null) : localStats.sent,
-            queued: pendingCounts.get(campaignId) || 0
+            queued: isSalesCampaign ? (pendingCounts.get(campaignId) || 0) : localStats.queued
           };
         })()
       }));
