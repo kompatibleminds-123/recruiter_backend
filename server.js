@@ -19107,9 +19107,10 @@ const server = http.createServer(async (req, res) => {
       });
       Object.entries(queueByCampaign).forEach(([campaignId, stats]) => {
         const sentProspectIds = sentProspectIdsByCampaign.get(campaignId) || new Set();
+        const sentRecipientIds = new Set(Array.from(sentProspectIds).filter((prospectId) => stats.recipientIds.has(prospectId)));
         stats.recipients = stats.recipientIds.size;
-        stats.sent = sentProspectIds.size;
-        stats.queued = Array.from(stats.readyRecipientIds).filter((prospectId) => !sentProspectIds.has(prospectId)).length;
+        stats.sent = sentRecipientIds.size;
+        stats.queued = Array.from(stats.readyRecipientIds).filter((prospectId) => !sentRecipientIds.has(prospectId)).length;
         stats.cancelled = stats.cancelledRecipientIds.size;
         delete stats.recipientIds;
         delete stats.readyRecipientIds;
