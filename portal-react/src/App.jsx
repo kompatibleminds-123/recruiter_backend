@@ -18828,7 +18828,10 @@ function PortalApp({ token, onLogout }) {
   }
 
   async function patchCandidateQuiet(candidateId, patch, options = {}) {
-    const currentCandidate = (state.candidates || []).find((item) => String(item.id) === String(candidateId)) || {};
+    const currentCandidate = (state.candidates || []).find((item) => String(item.id) === String(candidateId))
+      || (state.applicants || []).find((item) => String(item.id) === String(candidateId))
+      || (state.applicantListItems || []).find((item) => String(item.id) === String(candidateId))
+      || {};
     const mutationContext = {
       state,
       setState,
@@ -18853,6 +18856,7 @@ function PortalApp({ token, onLogout }) {
     const optimisticCandidate = {
       ...currentCandidate,
       ...nextPatch,
+      id: String(currentCandidate?.id || candidateId || "").trim(),
       updated_at: optimisticUpdatedAt,
       updatedAt: optimisticUpdatedAt
     };
