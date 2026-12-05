@@ -3441,15 +3441,18 @@ function applyCandidateChange(candidate = {}, resolved = {}, source = "MUTATION_
     applicantSortBy: currentApplicantSortBy = "created",
     capturedSortBy: currentCapturedSortBy = "created",
     applicantUser = null,
-    user = null
+    user = null,
+    applicantOnly = false
   } = context && typeof context === "object" ? context : {};
   const currentApplicantUser = applicantUser || user || null;
   const existingApplicantRow = (Array.isArray(currentState?.applicantListItems) ? currentState.applicantListItems : []).find((item) => String(item?.id || "").trim() === candidateId)
     || (Array.isArray(currentState?.applicants) ? currentState.applicants : []).find((item) => String(item?.id || "").trim() === candidateId)
     || null;
-  const existingCapturedRow = (Array.isArray(currentState?.candidates) ? currentState.candidates : []).find((item) => String(item?.id || "").trim() === candidateId)
-    || (Array.isArray(currentState?.databaseCandidates) ? currentState.databaseCandidates : []).find((item) => String(item?.id || "").trim() === candidateId)
-    || null;
+  const existingCapturedRow = applicantOnly
+    ? null
+    : ((Array.isArray(currentState?.candidates) ? currentState.candidates : []).find((item) => String(item?.id || "").trim() === candidateId)
+      || (Array.isArray(currentState?.databaseCandidates) ? currentState.databaseCandidates : []).find((item) => String(item?.id || "").trim() === candidateId)
+      || null);
   const mergedCandidate = normalizeApplicantVisibleRow({
     ...(existingCapturedRow || {}),
     ...(existingApplicantRow || {}),
@@ -3498,8 +3501,8 @@ function applyCandidateChange(candidate = {}, resolved = {}, source = "MUTATION_
   };
   if (typeof setCurrentState === "function") setCurrentState((current) => ({
     ...current,
-    candidates: upsertCandidatesById(current.candidates, [patchRow(mergedCandidate)]),
-    databaseCandidates: upsertCandidatesById(current.databaseCandidates, [patchRow(mergedCandidate)]),
+    candidates: applicantOnly ? current.candidates : upsertCandidatesById(current.candidates, [patchRow(mergedCandidate)]),
+    databaseCandidates: applicantOnly ? current.databaseCandidates : upsertCandidatesById(current.databaseCandidates, [patchRow(mergedCandidate)]),
     applicants: patchVisibleList(
       current.applicants,
       isVisibleInApplicants,
@@ -3537,8 +3540,8 @@ function applyCandidateChange(candidate = {}, resolved = {}, source = "MUTATION_
       }
     )
   }));
-  if (typeof setCurrentCapturedOptionPool === "function") setCurrentCapturedOptionPool((current) => patchVisibleList(current, isVisibleInCaptured, (items) => sortCapturedNotesForList(items, currentCapturedSortBy)));
-  if (typeof setCurrentCapturedListItems === "function") setCurrentCapturedListItems((current) => patchVisibleList(current, isVisibleInCaptured, (items) => sortCapturedNotesForList(items, currentCapturedSortBy)));
+  if (!applicantOnly && typeof setCurrentCapturedOptionPool === "function") setCurrentCapturedOptionPool((current) => patchVisibleList(current, isVisibleInCaptured, (items) => sortCapturedNotesForList(items, currentCapturedSortBy)));
+  if (!applicantOnly && typeof setCurrentCapturedListItems === "function") setCurrentCapturedListItems((current) => patchVisibleList(current, isVisibleInCaptured, (items) => sortCapturedNotesForList(items, currentCapturedSortBy)));
   if (typeof console?.debug === "function") {
     console.debug("[candidate-application-resolution]", {
       candidateId,
@@ -18828,9 +18831,10 @@ function PortalApp({ token, onLogout }) {
   }
 
   async function patchCandidateQuiet(candidateId, patch, options = {}) {
-    const currentCandidate = (state.candidates || []).find((item) => String(item.id) === String(candidateId))
-      || (state.applicants || []).find((item) => String(item.id) === String(candidateId))
-      || (state.applicantListItems || []).find((item) => String(item.id) === String(candidateId))
+    const applicantOnly = options?.applicantOnly === true;
+    const currentCandidate = (applicantOnly ? (state.applicants || []) : (state.candidates || [])).find((item) => String(item.id) === String(candidateId))
+      || (applicantOnly ? (state.applicantListItems || []) : (state.applicants || [])).find((item) => String(item.id) === String(candidateId))
+      || (!applicantOnly ? (state.applicantListItems || []).find((item) => String(item.id) === String(candidateId)) : null)
       || {};
     const mutationContext = {
       state,
@@ -18842,7 +18846,8 @@ function PortalApp({ token, onLogout }) {
       applicantSortBy,
       capturedSortBy,
       applicantUser: state.user || null,
-      user: state.user || null
+      user: state.user || null,
+      applicantOnly
     };
     const nextPatch = { ...patch };
     if (!Object.prototype.hasOwnProperty.call(nextPatch, "draft_payload")) {
@@ -20733,6 +20738,8 @@ function PortalApp({ token, onLogout }) {
       const form = interviewFormRef.current || interviewForm;
       const candidateIdSnapshot = String(interviewMetaRef.current?.candidateId || interviewMeta.candidateId || "").trim();
       const assessmentIdSnapshot = String(interviewMetaRef.current?.assessmentId || interviewMeta.assessmentId || "").trim();
+      const applicantOnly = (state.applicants || []).some((item) => String(item?.id || "").trim() === candidateIdSnapshot)
+        || (state.applicantListItems || []).some((item) => String(item?.id || "").trim() === candidateIdSnapshot);
       if (interviewDraftSavingRef.current) {
         setStatus("interview", "Draft save already in progress. Please wait.", "error");
         return;
@@ -20787,7 +20794,7 @@ function PortalApp({ token, onLogout }) {
 	          ...nextMeta,
 	          jdScreeningAnswers: form.jdScreeningAnswers || {}
 	        })
-	      }, { skipRefresh: true });
+      }, { skipRefresh: true, applicantOnly });
 	      if (linkedAssessment?.id) {
 	        await api("/company/assessments", token, "POST", { assessment: {
 	          ...linkedAssessment,
