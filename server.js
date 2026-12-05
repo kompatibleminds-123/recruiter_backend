@@ -6464,6 +6464,14 @@ async function listBrevoCampaignDeliveryHistory(config, campaignNames = []) {
     .filter((name) => name !== "RecruitDesk · "));
   const deliveries = new Map(Array.from(requestedNames).map((name) => [name, { sent: 0, emails: new Set(), listIds: new Set() }]));
   if (!deliveries.size) return deliveries;
+  const sentCampaigns = [];
+  const addRecipientListIds = (delivery, recipients = {}) => {
+    [...(Array.isArray(recipients?.listIds) ? recipients.listIds : []), ...(Array.isArray(recipients?.lists) ? recipients.lists : [])]
+      .forEach((value) => {
+        const listId = Number(value?.id || value || 0);
+        if (listId) delivery.listIds.add(listId);
+      });
+  };
   for (let offset = 0; offset < 1000; offset += 100) {
     const page = await callBrevoCandidateCampaignApi(config, `/emailCampaigns?limit=100&offset=${offset}&statistics=globalStats`, undefined, { method: "GET" });
     const items = Array.isArray(page?.campaigns) ? page.campaigns : [];
@@ -6475,14 +6483,15 @@ async function listBrevoCampaignDeliveryHistory(config, campaignNames = []) {
       const globalStats = item?.statistics?.globalStats || item?.statistics?.global_stats || {};
       const sent = Math.max(0, Number(globalStats?.sent || 0));
       delivery.sent += sent;
-      const recipients = item?.recipients || {};
-      [...(Array.isArray(recipients?.listIds) ? recipients.listIds : []), ...(Array.isArray(recipients?.lists) ? recipients.lists : [])]
-        .forEach((value) => {
-          const listId = Number(value?.id || value || 0);
-          if (listId) delivery.listIds.add(listId);
-        });
+      addRecipientListIds(delivery, item?.recipients || {});
+      if (item?.id) sentCampaigns.push({ id: item.id, name });
     });
     if (items.length < 100) break;
+  }
+  for (const campaign of sentCampaigns) {
+    const detail = await callBrevoCandidateCampaignApi(config, `/emailCampaigns/${encodeURIComponent(campaign.id)}`, undefined, { method: "GET" }).catch(() => null);
+    const delivery = deliveries.get(campaign.name);
+    if (delivery) addRecipientListIds(delivery, detail?.recipients || {});
   }
   const deliveryNamesByListId = new Map();
   deliveries.forEach((delivery, name) => delivery.listIds.forEach((listId) => {
