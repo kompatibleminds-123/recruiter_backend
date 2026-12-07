@@ -6687,7 +6687,7 @@ async function syncBrevoCandidateContact(config, prospect = {}) {
   });
 }
 
-async function sendBrevoCandidateCampaignEmail(config, senderActor = {}, { to, subject, html, text, attachments = [] } = {}) {
+async function sendBrevoCandidateCampaignEmail(config, senderActor = {}, { to, subject, html, text, attachments = [], campaignId = "" } = {}) {
   const recipientEmail = normalizeMarketingEmail(to || "");
   if (!recipientEmail) throw new Error("A valid recipient email is required.");
   const attachmentPayload = (Array.isArray(attachments) ? attachments : []).map((item) => {
@@ -6700,6 +6700,7 @@ async function sendBrevoCandidateCampaignEmail(config, senderActor = {}, { to, s
   if (!isKompatibleMindsMarketingEmail(senderEmail)) throw new Error("A verified @kompatibleminds.com sender is required for marketing campaigns.");
   const replyToEmail = senderEmail;
   const senderName = resolveMarketingSenderName(senderActor, config.senderName);
+  const campaignTag = String(campaignId || "").trim();
   return callBrevoCandidateCampaignApi(config, "/smtp/email", {
     sender: { email: senderEmail, name: senderName },
     replyTo: {
@@ -6710,6 +6711,7 @@ async function sendBrevoCandidateCampaignEmail(config, senderActor = {}, { to, s
     subject: String(subject || "").trim(),
     htmlContent: String(html || "").trim(),
     textContent: String(text || "").trim(),
+    ...(campaignTag ? { tags: [`recruitdesk-campaign-${campaignTag}`] } : {}),
     ...(attachmentPayload.length ? { attachment: attachmentPayload } : {})
   });
 }
@@ -7550,6 +7552,7 @@ async function processMarketingWorkerTickForActor(actor, options = {}) {
       }
       try {
         let provider = "recruiter_mailbox";
+        let brevoMessageId = "";
         if (brevoConfig.enabled) {
           const sentTodayRows = await supabaseTableFetch(
             "marketing_message_events",
@@ -7557,7 +7560,15 @@ async function processMarketingWorkerTickForActor(actor, options = {}) {
           ).catch(() => []);
           if ((Array.isArray(sentTodayRows) ? sentTodayRows.length : 0) >= brevoConfig.dailyCap) continue;
           await syncBrevoCandidateContact(brevoConfig, prospect);
-          await sendBrevoCandidateCampaignEmail(brevoConfig, senderActor, { to, subject, html, text, attachments });
+          const brevoResult = await sendBrevoCandidateCampaignEmail(brevoConfig, senderActor, {
+            to,
+            subject,
+            html,
+            text,
+            attachments,
+            campaignId
+          });
+          brevoMessageId = String(brevoResult?.messageId || brevoResult?.message_id || "").trim();
           provider = "brevo";
         } else {
           await sendJdEmailAsActor(senderActor, { to, subject, text, html, cc: "", attachments });
@@ -7576,7 +7587,12 @@ async function processMarketingWorkerTickForActor(actor, options = {}) {
             prospect_id: prospect.id,
             event_type: "sent",
             event_at: toIsoNow(),
-            meta: { subject, auto: true, provider }
+            meta: {
+              subject,
+              auto: true,
+              provider,
+              ...(brevoMessageId ? { brevoMessageId } : {})
+            }
           },
           prefer: "return=minimal"
         });
