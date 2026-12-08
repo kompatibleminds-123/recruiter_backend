@@ -17581,6 +17581,14 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "GET" && requestUrl.pathname === "/public/inbound-leads/config") {
+    sendJson(res, 200, {
+      ok: true,
+      result: { turnstileSiteKey: String(process.env.TURNSTILE_SITE_KEY || "").trim() }
+    });
+    return;
+  }
+
   if (req.method === "GET" && requestUrl.pathname.startsWith("/public/") && !requestUrl.pathname.startsWith("/public/company-jobs/")) {
     const assetPath = requestUrl.pathname.replace(/^\/public\//, "");
     const safeRelativePath = path.normalize(assetPath).replace(/^(\.\.(\/|\\|$))+/, "");
@@ -18466,14 +18474,6 @@ const server = http.createServer(async (req, res) => {
     } catch (error) {
       sendJson(res, 400, { ok: false, error: String(error.message || error) });
     }
-    return;
-  }
-
-  if (req.method === "GET" && requestUrl.pathname === "/public/inbound-leads/config") {
-    sendJson(res, 200, {
-      ok: true,
-      result: { turnstileSiteKey: String(process.env.TURNSTILE_SITE_KEY || "").trim() }
-    });
     return;
   }
 
