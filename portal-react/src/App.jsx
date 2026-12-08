@@ -9876,7 +9876,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
           <p className="muted">Create candidate campaigns from Database Search or Captured Notes. This page keeps the history, source and delivery record in one place.</p>
           <div className="table-wrap">
             <table className="dashboard-table">
-              <thead><tr><th>Campaign</th><th>Source</th><th>Sender / replies to</th><th>Status</th><th>Attached</th><th>Sent</th><th>Pending</th><th>Updated</th><th>Actions</th></tr></thead>
+              <thead><tr><th>Campaign</th><th>Source</th><th>Sender / replies to</th><th>Status</th><th>Attached</th><th>Sent</th><th>Pending</th><th>Failed</th><th>Updated</th><th>Actions</th></tr></thead>
               <tbody>
                 {candidateCampaigns.map((item) => (
                   <tr key={String(item?.id || "")}>
@@ -9887,6 +9887,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
                     <td>{Number(item?.stats?.recipients || item?.stats?.total || 0)}</td>
                     <td>{Number(item?.stats?.sent || 0)}</td>
                     <td>{Number(item?.stats?.queued || 0)}</td>
+                    <td>{Number(item?.stats?.failed || 0)}</td>
                     <td>{item?.updated_at ? new Date(item.updated_at).toLocaleString() : "-"}</td>
                     <td>
                       <div className="button-row tight">
@@ -23864,16 +23865,14 @@ function PortalApp({ token, onLogout }) {
     const linked = Number(result?.campaignLinked || 0);
     const created = Number(result?.createdCampaignOnlyProspects || 0);
     const reused = Number(result?.reusedExistingProspects || 0);
+    const duplicateEmailCount = Math.max(0, Number(result?.duplicateEmailCount || 0));
+    const missingRequiredCount = Math.max(0, Number(result?.missingRequiredCount || 0));
+    const invalidEmailCount = Math.max(0, Number(result?.invalidEmailCount || 0));
     const attachProspectIds = Array.isArray(result?.attachProspectIds)
       ? result.attachProspectIds.map((id) => String(id || "").trim()).filter(Boolean)
       : [];
     const unresolvedRecipients = Math.max(0, Number(result?.unresolvedRecipients || expectedRecipientCount - attachProspectIds.length));
     if (!attachProspectIds.length) throw new Error(`No recipients were attached. Selected: ${confirmationCount}; valid: ${validCount}; unique recipients: ${expectedRecipientCount}. No email was sent.`);
-    if (attachProspectIds.length) {
-      await api(`/company/marketing/campaigns/${encodeURIComponent(selectedCampaignId)}/prospects`, token, "POST", {
-        prospectIds: attachProspectIds
-      });
-    }
     const sentCampaign = await api(`/company/marketing/campaigns/${encodeURIComponent(selectedCampaignId)}/send-brevo`, token, "POST", {});
     const recipientCount = Number(sentCampaign?.recipientCount || 0);
     const totalRecipients = Number(sentCampaign?.totalRecipients || recipientCount);
@@ -23888,15 +23887,22 @@ function PortalApp({ token, onLogout }) {
     const backgroundDeliveryStarted = Boolean(immediateJdSend?.accepted);
     const immediatelySentCount = Number(immediateJdSend?.sent || 0);
     const remainingCount = Math.max(0, queuedCount - immediatelySentCount);
+    const skippedSummary = [
+      duplicateEmailCount ? `Duplicate emails: ${duplicateEmailCount}` : "",
+      missingRequiredCount ? `Missing name/email: ${missingRequiredCount}` : "",
+      invalidEmailCount ? `Invalid emails: ${invalidEmailCount}` : "",
+      unresolvedRecipients ? `Unresolved: ${unresolvedRecipients}` : ""
+    ].filter(Boolean).join(" | ");
+    const recipientSummary = `Selected: ${confirmationCount} | Valid candidates: ${validCount} | Unique emails attached: ${attachProspectIds.length}${skippedSummary ? ` | ${skippedSummary}` : ""}`;
     const deliveryMessage = backgroundDeliveryStarted
-      ? `Campaign created. Selected: ${confirmationCount} | Attached: ${attachProspectIds.length}${unresolvedRecipients ? ` | Skipped: ${unresolvedRecipients}` : ""} | JD delivery started in the background. Refresh Campaigns shortly for sent and remaining counts.`
+      ? `${recipientSummary} | JD delivery started in the background. Refresh Campaigns shortly for sent and remaining counts.`
       : immediateJdSend
-      ? `Campaign created. Selected: ${confirmationCount} | Attached: ${attachProspectIds.length}${unresolvedRecipients ? ` | Skipped: ${unresolvedRecipients}` : ""} | Sent now: ${immediatelySentCount}${remainingCount ? ` | Queued: ${remainingCount}` : " | Nothing queued"}.`
+      ? `${recipientSummary} | Sent now: ${immediatelySentCount}${remainingCount ? ` | Queued: ${remainingCount}` : " | Nothing queued"}.`
       : backgroundQueue
-      ? `Campaign created. Selected: ${confirmationCount} | Attached: ${attachProspectIds.length} | Sent now: 0 | Queued: ${queuedCount}.`
+      ? `${recipientSummary} | Sent now: 0 | Queued: ${queuedCount}.`
       : isTransactionalJdSend
-      ? `Campaign created. Selected: ${confirmationCount} | Sent now: ${recipientCount} | Nothing queued.`
-      : `Brevo campaign created. Selected: ${confirmationCount} | Sent now: ${recipientCount} | Nothing queued.`;
+      ? `${recipientSummary} | Sent now: ${recipientCount} | Nothing queued.`
+      : `${recipientSummary} | Sent now: ${recipientCount} | Nothing queued.`;
     setStatus("workspace", deliveryMessage, "ok");
     setDbCampaignAttachModal((current) => ({
       ...current,
