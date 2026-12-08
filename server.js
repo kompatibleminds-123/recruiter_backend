@@ -4656,7 +4656,7 @@ function normalizeInboundLeadStatus(value = "") {
 function assertPublicInboundLeadAllowed(req) {
   const now = Date.now();
   const windowMs = 60 * 60 * 1000;
-  const limit = 3;
+  const limit = 10;
   const key = getRequestIp(req);
   const recent = (PUBLIC_INBOUND_LEAD_WINDOWS.get(key) || []).filter((at) => now - at < windowMs);
   if (recent.length >= limit) {
@@ -4664,6 +4664,13 @@ function assertPublicInboundLeadAllowed(req) {
     error.code = "PUBLIC_INBOUND_LEAD_RATE_LIMIT";
     throw error;
   }
+}
+
+function recordPublicInboundLeadSubmission(req) {
+  const now = Date.now();
+  const windowMs = 60 * 60 * 1000;
+  const key = getRequestIp(req);
+  const recent = (PUBLIC_INBOUND_LEAD_WINDOWS.get(key) || []).filter((at) => now - at < windowMs);
   recent.push(now);
   PUBLIC_INBOUND_LEAD_WINDOWS.set(key, recent);
 }
@@ -18524,6 +18531,7 @@ const server = http.createServer(async (req, res) => {
         },
         prefer: "return=minimal"
       });
+      recordPublicInboundLeadSubmission(req);
       sendJson(res, 200, { ok: true, result: { accepted: true, duplicate: false } });
     } catch (error) {
       const statusCode = error?.code === "PUBLIC_INBOUND_LEAD_RATE_LIMIT" ? 429 : 400;
