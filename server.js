@@ -6540,6 +6540,18 @@ async function listBrevoTransactionalCampaignEvents(config, campaignId) {
   return rows;
 }
 
+async function listBrevoTransactionalEventsForDate(config, dateValue) {
+  const date = String(dateValue || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
+  const page = await callBrevoCandidateCampaignApi(
+    config,
+    `/smtp/statistics/events?limit=5000&startDate=${encodeURIComponent(date)}&endDate=${encodeURIComponent(date)}`,
+    undefined,
+    { method: "GET" }
+  );
+  return Array.isArray(page?.events) ? page.events : [];
+}
+
 async function listBrevoCampaignDeliveryHistory(config, campaignNames = []) {
   const requestedNames = new Set((Array.isArray(campaignNames) ? campaignNames : [])
     .map((name) => `RecruitDesk · ${String(name || "").trim()}`)
@@ -19291,6 +19303,13 @@ const server = http.createServer(async (req, res) => {
         extraQuery: extraQueryParts.join(""),
         limit: 100
       });
+      const [campaignTemplateRows, companyUsers] = await Promise.all([
+        supabaseTableFetch("marketing_templates", `?select=campaign_id,subject&company_id=eq.${companyId}&limit=1000`).catch(() => []),
+        listCompanyUsers(String(actor.companyId || "").trim()).catch(() => [])
+      ]);
+      const templateSubjectByCampaign = new Map((Array.isArray(campaignTemplateRows) ? campaignTemplateRows : []).map((row) => [String(row?.campaign_id || "").trim(), String(row?.subject || "").trim()]));
+      const senderEmailByUserId = new Map((Array.isArray(companyUsers) ? companyUsers : []).map((user) => [String(user?.id || "").trim(), normalizeMarketingEmail(user?.email || "")]));
+      const campaignById = new Map((Array.isArray(items) ? items : []).map((item) => [String(item?.id || "").trim(), item]));
       const dateFrom = String(requestUrl.searchParams.get("dateFrom") || "").trim();
       const dateTo = String(requestUrl.searchParams.get("dateTo") || "").trim();
       const fromIso = dateFrom ? `${dateFrom}T00:00:00.000Z` : "";
@@ -19402,7 +19421,18 @@ const server = http.createServer(async (req, res) => {
         .filter(Boolean);
       const candidateBrevoStats = new Map(await Promise.all(candidateCampaignIds.map(async (campaignId) => {
         try {
-          const events = await listBrevoTransactionalCampaignEvents(brevoConfig, campaignId);
+          let events = await listBrevoTransactionalCampaignEvents(brevoConfig, campaignId);
+          if (!events.length) {
+            const campaign = campaignById.get(campaignId) || {};
+            const expectedSubject = templateSubjectByCampaign.get(campaignId) || "";
+            const expectedSender = senderEmailByUserId.get(String(campaign?.sender_user_id || "").trim()) || "";
+            const legacyEvents = await listBrevoTransactionalEventsForDate(brevoConfig, campaign?.sent_at || campaign?.updated_at || campaign?.created_at).catch(() => []);
+            events = legacyEvents.filter((event) => {
+              const subjectMatches = expectedSubject && String(event?.subject || "").trim() === expectedSubject;
+              const senderMatches = expectedSender && normalizeMarketingEmail(event?.from || "") === expectedSender;
+              return subjectMatches && senderMatches;
+            });
+          }
           const sentEmails = new Set();
           const failedEmails = new Set();
           (Array.isArray(events) ? events : []).forEach((event) => {
