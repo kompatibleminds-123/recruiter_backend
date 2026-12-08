@@ -4636,10 +4636,67 @@ const APPLICANT_INTAKE_IDENTITY_LOCKS = new Map();
 const GENERAL_PROFILE_SUBMISSION_WINDOWS = new Map();
 const PUBLIC_TALENT_MATCH_WINDOWS = new Map();
 const PUBLIC_TALENT_MATCH_CACHE = new Map();
+const PUBLIC_INBOUND_LEAD_WINDOWS = new Map();
+let inboundLeadsCompanyIdCache = "";
 
 function getRequestIp(req = {}) {
   const forwarded = String(req?.headers?.["x-forwarded-for"] || "").split(",")[0].trim();
   return forwarded || String(req?.socket?.remoteAddress || "").trim() || "unknown";
+}
+
+function normalizeInboundLeadText(value = "", maxLength = 5000) {
+  return String(value || "").replace(/[<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLength);
+}
+
+function normalizeInboundLeadStatus(value = "") {
+  const status = String(value || "").trim().toLowerCase();
+  return ["new", "contacted", "qualified", "won", "not_relevant"].includes(status) ? status : "new";
+}
+
+function assertPublicInboundLeadAllowed(req) {
+  const now = Date.now();
+  const windowMs = 60 * 60 * 1000;
+  const limit = 3;
+  const key = getRequestIp(req);
+  const recent = (PUBLIC_INBOUND_LEAD_WINDOWS.get(key) || []).filter((at) => now - at < windowMs);
+  if (recent.length >= limit) {
+    const error = new Error("Too many submissions. Please try again later.");
+    error.code = "PUBLIC_INBOUND_LEAD_RATE_LIMIT";
+    throw error;
+  }
+  recent.push(now);
+  PUBLIC_INBOUND_LEAD_WINDOWS.set(key, recent);
+}
+
+async function resolveInboundLeadsCompanyId() {
+  const configured = String(process.env.INBOUND_LEADS_COMPANY_ID || "").trim();
+  if (configured) return configured;
+  if (inboundLeadsCompanyIdCache) return inboundLeadsCompanyIdCache;
+  const ownerEmail = normalizeMarketingEmail(process.env.INBOUND_LEADS_OWNER_EMAIL || "ankit.garg@kompatibleminds.com");
+  const rows = await supabaseTableFetch(
+    "users",
+    `?select=company_id&email=eq.${encodeURIComponent(ownerEmail)}&limit=1`
+  ).catch(() => []);
+  const companyId = String(Array.isArray(rows) && rows.length ? rows[0]?.company_id || "" : "").trim();
+  if (!companyId) throw new Error("Inbound leads are not configured. Set INBOUND_LEADS_COMPANY_ID on the server.");
+  inboundLeadsCompanyIdCache = companyId;
+  return companyId;
+}
+
+async function verifyInboundLeadTurnstile(token, remoteIp = "") {
+  const secret = String(process.env.TURNSTILE_SECRET_KEY || "").trim();
+  if (!secret) return;
+  const responseToken = String(token || "").trim();
+  if (!responseToken) throw new Error("Please complete the security check.");
+  const body = new URLSearchParams({ secret, response: responseToken });
+  if (remoteIp) body.set("remoteip", remoteIp);
+  const response = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: body.toString()
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result?.success) throw new Error("Security verification failed. Please try again.");
 }
 
 function assertGeneralProfileSubmissionAllowed(req, companyId) {
@@ -17268,6 +17325,11 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "GET" && (requestUrl.pathname === "/share-mandate" || requestUrl.pathname === "/share-mandate/")) {
+    serveStaticFile(res, path.join(ROOT_PUBLIC_DIR, "share-mandate.html"));
+    return;
+  }
+
   if (req.method === "GET" && requestUrl.pathname === "/shared/candidate") {
     serveStaticFile(res, path.join(ROOT_PUBLIC_DIR, "candidate.html"));
     return;
@@ -18403,6 +18465,121 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, { ok: true, result: settings });
     } catch (error) {
       sendJson(res, 400, { ok: false, error: String(error.message || error) });
+    }
+    return;
+  }
+
+  if (req.method === "GET" && requestUrl.pathname === "/public/inbound-leads/config") {
+    sendJson(res, 200, {
+      ok: true,
+      result: { turnstileSiteKey: String(process.env.TURNSTILE_SITE_KEY || "").trim() }
+    });
+    return;
+  }
+
+  if (req.method === "POST" && requestUrl.pathname === "/public/inbound-leads") {
+    try {
+      const body = await readJsonBody(req);
+      if (String(body?.website || "").trim()) throw new Error("We could not accept this submission.");
+      assertPublicInboundLeadAllowed(req);
+      await verifyInboundLeadTurnstile(body?.turnstileToken, getRequestIp(req));
+      const name = normalizeInboundLeadText(body?.name, 160);
+      const email = normalizeMarketingEmail(body?.email || "");
+      const phone = normalizeInboundLeadText(body?.phone, 50);
+      const companyName = normalizeInboundLeadText(body?.companyName || body?.company, 220);
+      const hiringModel = normalizeInboundLeadText(body?.hiringModel, 120);
+      const positions = normalizeInboundLeadText(body?.positions, 80);
+      const roles = normalizeInboundLeadText(body?.roles, 1000);
+      const requirementDetails = normalizeInboundLeadText(body?.requirementDetails, 5000);
+      if (!name || !isValidMarketingRecipientEmail(email) || !phone || !companyName || !hiringModel || !roles) {
+        throw new Error("Please complete your name, work email, phone, company, hiring model and roles.");
+      }
+      const companyId = await resolveInboundLeadsCompanyId();
+      const duplicateRows = await supabaseTableFetch(
+        "inbound_leads",
+        `?select=id&company_id=eq.${encodeURIComponent(companyId)}&email=eq.${encodeURIComponent(email)}&company_name=eq.${encodeURIComponent(companyName)}&created_at=gte.${encodeURIComponent(new Date(Date.now() - (24 * 60 * 60 * 1000)).toISOString())}&limit=1`
+      ).catch(() => []);
+      if (Array.isArray(duplicateRows) && duplicateRows.length) {
+        sendJson(res, 200, { ok: true, result: { accepted: true, duplicate: true } });
+        return;
+      }
+      await supabaseTableFetch("inbound_leads", "?select=id", {
+        method: "POST",
+        body: {
+          id: crypto.randomUUID(),
+          company_id: companyId,
+          name,
+          email,
+          phone,
+          company_name: companyName,
+          hiring_model: hiringModel,
+          positions,
+          roles,
+          requirement_details: requirementDetails,
+          source: "website_share_mandate",
+          status: "new",
+          submitted_ip_hash: crypto.createHash("sha256").update(getRequestIp(req)).digest("hex"),
+          created_at: toIsoNow(),
+          updated_at: toIsoNow()
+        },
+        prefer: "return=minimal"
+      });
+      sendJson(res, 200, { ok: true, result: { accepted: true, duplicate: false } });
+    } catch (error) {
+      const statusCode = error?.code === "PUBLIC_INBOUND_LEAD_RATE_LIMIT" ? 429 : 400;
+      sendJson(res, statusCode, { ok: false, error: String(error?.message || error) });
+    }
+    return;
+  }
+
+  if (req.method === "GET" && requestUrl.pathname === "/company/marketing/inbound-leads") {
+    try {
+      const actor = await requireSessionUser(getBearerToken(req));
+      const status = String(requestUrl.searchParams.get("status") || "").trim().toLowerCase();
+      const query = `?select=*&company_id=eq.${encodeURIComponent(actor.companyId)}${status ? `&status=eq.${encodeURIComponent(normalizeInboundLeadStatus(status))}` : ""}&order=updated_at.desc&limit=500`;
+      const items = await supabaseTableFetch("inbound_leads", query).catch(() => []);
+      sendJson(res, 200, { ok: true, result: { items: Array.isArray(items) ? items : [] } });
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: String(error?.message || error) });
+    }
+    return;
+  }
+
+  if (req.method === "PATCH" && /^\/company\/marketing\/inbound-leads\/[^/]+$/.test(requestUrl.pathname)) {
+    try {
+      const actor = await requireSessionUser(getBearerToken(req));
+      const leadId = String(requestUrl.pathname.replace(/^\/company\/marketing\/inbound-leads\//, "")).trim();
+      const body = await readJsonBody(req);
+      const existingRows = await supabaseTableFetch(
+        "inbound_leads",
+        `?select=*&id=eq.${encodeURIComponent(leadId)}&company_id=eq.${encodeURIComponent(actor.companyId)}&limit=1`
+      );
+      const existing = Array.isArray(existingRows) && existingRows.length ? existingRows[0] : null;
+      if (!existing) throw new Error("Inbound lead not found.");
+      const ownerUserId = String(body?.ownerUserId ?? existing?.owner_user_id ?? "").trim();
+      if (ownerUserId) {
+        const users = await listCompanyUsers(String(actor.companyId || "").trim());
+        if (!(Array.isArray(users) ? users : []).some((user) => String(user?.id || "").trim() === ownerUserId)) {
+          throw new Error("Selected owner is not part of this company.");
+        }
+      }
+      const updatedRows = await supabaseTableFetch(
+        "inbound_leads",
+        `?id=eq.${encodeURIComponent(leadId)}&company_id=eq.${encodeURIComponent(actor.companyId)}&select=*`,
+        {
+          method: "PATCH",
+          body: {
+            status: normalizeInboundLeadStatus(body?.status ?? existing?.status),
+            owner_user_id: ownerUserId || null,
+            internal_notes: normalizeInboundLeadText(body?.internalNotes ?? existing?.internal_notes, 5000),
+            updated_at: toIsoNow()
+          },
+          prefer: "return=representation"
+        }
+      );
+      sendJson(res, 200, { ok: true, result: Array.isArray(updatedRows) ? updatedRows[0] : updatedRows });
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: String(error?.message || error) });
     }
     return;
   }

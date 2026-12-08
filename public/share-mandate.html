@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Share a Hiring Mandate | Kompatible Minds</title>
+  <style>
+    :root { font-family: Inter, Arial, sans-serif; color: #112b55; background: #f6f9ff; }
+    body { margin: 0; padding: 28px 16px; }
+    main { max-width: 760px; margin: 0 auto; background: #fff; padding: 30px; border: 1px solid #d8e4f8; border-radius: 20px; box-shadow: 0 18px 45px rgba(24, 65, 120, .08); }
+    h1 { margin: 0 0 8px; font-size: clamp(1.7rem, 4vw, 2.35rem); }
+    p { color: #536987; line-height: 1.55; }
+    form { display: grid; gap: 16px; margin-top: 24px; }
+    .grid { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    label { display: grid; gap: 7px; font-weight: 700; font-size: .92rem; }
+    input, select, textarea { box-sizing: border-box; width: 100%; padding: 12px 13px; border: 1px solid #b9cdea; border-radius: 9px; font: inherit; color: #10264a; background: #fff; }
+    textarea { min-height: 125px; resize: vertical; }
+    button { justify-self: start; border: 0; border-radius: 9px; background: #2563eb; color: #fff; font: inherit; font-weight: 800; padding: 13px 20px; cursor: pointer; }
+    button:disabled { opacity: .65; cursor: wait; }
+    #status { display: none; padding: 12px 14px; border-radius: 9px; font-weight: 700; }
+    #status.ok { display: block; color: #087a4f; background: #ebfbf3; border: 1px solid #aae7cb; }
+    #status.error { display: block; color: #b42318; background: #fff1f0; border: 1px solid #ffc6c1; }
+    .honeypot { position: absolute; left: -10000px; opacity: 0; pointer-events: none; }
+    @media (max-width: 620px) { main { padding: 22px; } .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Share a Hiring Mandate</h1>
+    <p>Tell us what you are hiring for. Our team will review your requirement and get in touch.</p>
+    <form id="mandate-form">
+      <div class="grid">
+        <label>Your Name *<input name="name" autocomplete="name" required maxlength="160" /></label>
+        <label>Work Email *<input name="email" type="email" autocomplete="email" required maxlength="220" /></label>
+      </div>
+      <div class="grid">
+        <label>Phone Number *<input name="phone" autocomplete="tel" required maxlength="50" /></label>
+        <label>Company *<input name="companyName" autocomplete="organization" required maxlength="220" /></label>
+      </div>
+      <div class="grid">
+        <label>Hiring Model *<select name="hiringModel" required><option value="">Select</option><option>Contingency Hiring</option><option>RPO</option><option>Dedicated Recruiter</option><option>Contract Staffing</option><option>Other</option></select></label>
+        <label>Number of Positions <select name="positions"><option value="">Select</option><option>1</option><option>2–5</option><option>6–10</option><option>11–25</option><option>26+</option></select></label>
+      </div>
+      <label>Roles / Functions You Are Hiring For *<input name="roles" required maxlength="1000" placeholder="e.g. Senior SAP Consultant, Product Manager, Sales Head" /></label>
+      <label>Requirement Details<textarea name="requirementDetails" maxlength="5000"></textarea></label>
+      <label class="honeypot" aria-hidden="true">Please leave this field empty<input name="website" tabindex="-1" autocomplete="off" /></label>
+      <div id="turnstile"></div>
+      <div id="status" role="status"></div>
+      <button id="submit-button" type="submit">Submit Mandate</button>
+    </form>
+  </main>
+  <script>
+    (() => {
+      const form = document.getElementById('mandate-form');
+      const status = document.getElementById('status');
+      const button = document.getElementById('submit-button');
+      let turnstileToken = '';
+      const requestedRole = new URLSearchParams(window.location.search).get('role') || new URLSearchParams(window.location.search).get('roles') || '';
+      if (requestedRole) form.elements.roles.value = requestedRole;
+      function show(message, kind) { status.textContent = message; status.className = kind; }
+      fetch('/public/inbound-leads/config').then((response) => response.json()).then((data) => {
+        const siteKey = String(data?.result?.turnstileSiteKey || '').trim();
+        if (!siteKey) return;
+        const script = document.createElement('script');
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+        script.async = true;
+        script.onload = () => window.turnstile?.render('#turnstile', { sitekey: siteKey, callback: (token) => { turnstileToken = token; }, 'expired-callback': () => { turnstileToken = ''; } });
+        document.head.appendChild(script);
+      }).catch(() => {});
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        button.disabled = true;
+        status.className = '';
+        const payload = Object.fromEntries(new FormData(form).entries());
+        payload.turnstileToken = turnstileToken;
+        try {
+          const response = await fetch('/public/inbound-leads', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok || !data?.ok) throw new Error(data?.error || 'We could not submit your mandate. Please try again.');
+          form.reset();
+          turnstileToken = '';
+          show('Mandate submitted successfully. Our team will review it and get in touch.', 'ok');
+        } catch (error) {
+          show(String(error?.message || error || 'We could not submit your mandate. Please try again.'), 'error');
+        } finally { button.disabled = false; }
+      });
+    })();
+  </script>
+</body>
+</html>

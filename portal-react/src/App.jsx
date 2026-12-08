@@ -8722,6 +8722,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
     "{{sender_email}}"
   ];
   const MARKETING_TABS = [
+    { key: "inbound-leads", label: "Inbound Leads" },
     { key: "candidate-campaigns", label: "Candidate Campaigns" },
     { key: "campaigns", label: "Sales Campaigns" },
     { key: "templates", label: "Templates" }
@@ -8735,6 +8736,10 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
   const [campaigns, setCampaigns] = useState([]);
   const [templates, setTemplates] = useState([]);
   const [campaignProspects, setCampaignProspects] = useState([]);
+  const [inboundLeads, setInboundLeads] = useState([]);
+  const [inboundLeadStatusFilter, setInboundLeadStatusFilter] = useState("");
+  const [selectedInboundLeadId, setSelectedInboundLeadId] = useState("");
+  const [inboundLeadDraft, setInboundLeadDraft] = useState({ status: "new", ownerUserId: "", internalNotes: "" });
   const [marketingDateFrom, setMarketingDateFrom] = useState("");
   const [marketingDateTo, setMarketingDateTo] = useState("");
   const [prospectsPage, setProspectsPage] = useState(1);
@@ -8945,10 +8950,26 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
     setTemplates(Array.isArray(result?.items) ? result.items : []);
   }, [token]);
 
+  const loadInboundLeads = useCallback(async () => {
+    const params = new URLSearchParams();
+    if (inboundLeadStatusFilter) params.set("status", inboundLeadStatusFilter);
+    const result = await api(`/company/marketing/inbound-leads${params.toString() ? `?${params.toString()}` : ""}`, token);
+    const items = Array.isArray(result?.items) ? result.items : [];
+    setInboundLeads(items);
+    setSelectedInboundLeadId((current) => {
+      if (current && items.some((item) => String(item?.id || "") === String(current))) return String(current);
+      return String(items?.[0]?.id || "");
+    });
+  }, [inboundLeadStatusFilter, token]);
+
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
       await loadOverview();
+      if (activeTab === "inbound-leads") {
+        await loadInboundLeads();
+        return;
+      }
       if (activeTab === "prospects") {
         await loadContactSummary();
         return;
@@ -8967,11 +8988,15 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
     } finally {
       setLoading(false);
     }
-  }, [activeTab, loadCampaigns, loadContactSummary, loadOverview, loadTemplates]);
+  }, [activeTab, loadCampaigns, loadContactSummary, loadInboundLeads, loadOverview, loadTemplates]);
 
   const refreshLight = useCallback(async (tabOverride = "") => {
     const tab = String(tabOverride || activeTab || "").trim();
     await loadOverview();
+    if (tab === "inbound-leads") {
+      await loadInboundLeads();
+      return;
+    }
     if (tab === "prospects") {
       await Promise.all([loadProspects(1), loadContactSummary()]);
       return;
@@ -8983,7 +9008,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
     if (tab === "candidate-campaigns" || tab === "campaigns" || tab === "queue") {
       await Promise.all([loadCampaigns(), loadTemplates()]);
     }
-  }, [activeTab, loadCampaigns, loadContactSummary, loadOverview, loadProspects, loadTemplates]);
+  }, [activeTab, loadCampaigns, loadContactSummary, loadInboundLeads, loadOverview, loadProspects, loadTemplates]);
 
   useEffect(() => {
     void refresh();
@@ -9119,12 +9144,21 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
   const salesEmailSentCount = salesCampaigns.reduce((total, item) => total + Math.max(0, Number(item?.stats?.sent || 0)), 0);
   const isCandidateCampaignView = activeTab === "candidate-campaigns";
   const isContactLibraryView = activeTab === "prospects";
-  const marketingPageTitle = isCandidateCampaignView ? "Candidate Campaigns" : (isContactLibraryView ? "Contact Library" : "Campaign Hub");
+  const isInboundLeadsView = activeTab === "inbound-leads";
+  const selectedInboundLead = inboundLeads.find((item) => String(item?.id || "") === String(selectedInboundLeadId || "")) || null;
+  const inboundLeadStatusCounts = inboundLeads.reduce((counts, item) => {
+    const key = String(item?.status || "new").trim().toLowerCase() || "new";
+    counts[key] = Number(counts[key] || 0) + 1;
+    return counts;
+  }, {});
+  const marketingPageTitle = isInboundLeadsView ? "Inbound Leads" : (isCandidateCampaignView ? "Candidate Campaigns" : (isContactLibraryView ? "Contact Library" : "Campaign Hub"));
   const marketingPageDescription = isCandidateCampaignView
     ? "Candidate outreach created from Database Search and Captured Notes."
-    : (isContactLibraryView
+    : (isInboundLeadsView
+      ? "Website Share a Mandate submissions. These leads are separate from sales prospects and campaigns."
+      : (isContactLibraryView
       ? "Manage saved sales contacts, review category coverage and use active segments in campaigns."
-      : "Create and track candidate or sales outreach campaigns in one place.");
+      : "Create and track candidate or sales outreach campaigns in one place."));
   const categories = Array.from(new Set([
     ...(Array.isArray(contactSummary?.categories) ? contactSummary.categories.map((item) => String(item?.category || "").trim()) : []),
     ...prospects.flatMap((item) => {
@@ -9141,6 +9175,29 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
   }, 0);
   const setOk = (message) => setStatus({ message: String(message || ""), kind: "ok" });
   const setErr = (error) => setStatus({ message: String(error?.message || error || "Request failed"), kind: "error" });
+
+  useEffect(() => {
+    if (!selectedInboundLead) return;
+    setInboundLeadDraft({
+      status: String(selectedInboundLead?.status || "new").trim().toLowerCase() || "new",
+      ownerUserId: String(selectedInboundLead?.owner_user_id || "").trim(),
+      internalNotes: String(selectedInboundLead?.internal_notes || "")
+    });
+  }, [selectedInboundLead]);
+
+  async function saveInboundLead() {
+    if (!selectedInboundLead?.id) return;
+    setSaving(true);
+    try {
+      await api(`/company/marketing/inbound-leads/${encodeURIComponent(String(selectedInboundLead.id))}`, token, "PATCH", inboundLeadDraft);
+      setOk("Inbound lead updated.");
+      await loadInboundLeads();
+    } catch (error) {
+      setErr(error);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   function toggleProspectSelection(id) {
     const safeId = String(id || "").trim();
@@ -9738,7 +9795,13 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
       </Section>
 
       <div className="metric-grid compact">
-        {isCandidateCampaignView ? (
+        {isInboundLeadsView ? (
+          <>
+            <div className="metric-card"><div className="metric-label">Inbound leads</div><div className="metric-value">{inboundLeads.length}</div></div>
+            <div className="metric-card"><div className="metric-label">New</div><div className="metric-value">{Number(inboundLeadStatusCounts.new || 0)}</div></div>
+            <div className="metric-card"><div className="metric-label">Qualified</div><div className="metric-value">{Number(inboundLeadStatusCounts.qualified || 0)}</div></div>
+          </>
+        ) : isCandidateCampaignView ? (
           <>
             <div className="metric-card"><div className="metric-label">Candidate campaigns</div><div className="metric-value">{candidateCampaigns.length}</div></div>
             <div className="metric-card"><div className="metric-label">Campaign recipients</div><div className="metric-value">{candidateRecipientCount}</div></div>
@@ -9765,6 +9828,49 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
         ) : null}
 
         <div className="page-grid">
+      {activeTab === "inbound-leads" ? (
+        <>
+          <Section kicker="Website enquiries" title="Share a Mandate leads">
+            <p className="muted">These are inbound website submissions only. They never enter Brevo, the Contact Library or Sales Campaigns.</p>
+            <div className="filter-row">
+              <label><span>Status</span><select value={inboundLeadStatusFilter} onChange={(event) => setInboundLeadStatusFilter(event.target.value)}><option value="">All statuses</option><option value="new">New</option><option value="contacted">Contacted</option><option value="qualified">Qualified</option><option value="won">Won</option><option value="not_relevant">Not relevant</option></select></label>
+              <button className="ghost-btn" type="button" disabled={loading} onClick={() => void loadInboundLeads().catch(setErr)}>Refresh</button>
+            </div>
+            <div className="table-wrap">
+              <table className="dashboard-table">
+                <thead><tr><th>Contact</th><th>Company</th><th>Roles</th><th>Model</th><th>Status</th><th>Received</th><th></th></tr></thead>
+                <tbody>
+                  {inboundLeads.map((item) => <tr key={String(item?.id || "")}>
+                    <td><strong>{item?.name || "-"}</strong><br /><small>{item?.email || "-"}<br />{item?.phone || "-"}</small></td>
+                    <td>{item?.company_name || "-"}</td>
+                    <td>{item?.roles || "-"}</td>
+                    <td>{item?.hiring_model || "-"}<br /><small>{item?.positions || ""}</small></td>
+                    <td>{String(item?.status || "new").replace(/_/g, " ")}</td>
+                    <td>{item?.created_at ? new Date(item.created_at).toLocaleString() : "-"}</td>
+                    <td><button className="ghost-btn" type="button" onClick={() => setSelectedInboundLeadId(String(item?.id || ""))}>View</button></td>
+                  </tr>)}
+                  {!inboundLeads.length ? <tr><td colSpan="7"><div className="empty-state compact-empty">No inbound leads yet.</div></td></tr> : null}
+                </tbody>
+              </table>
+            </div>
+          </Section>
+          {selectedInboundLead ? <Section kicker="Lead details" title={selectedInboundLead.name || "Inbound lead"}>
+            <div className="two-column-form">
+              <label><span>Company</span><input readOnly value={String(selectedInboundLead.company_name || "")} /></label>
+              <label><span>Work email</span><input readOnly value={String(selectedInboundLead.email || "")} /></label>
+              <label><span>Phone</span><input readOnly value={String(selectedInboundLead.phone || "")} /></label>
+              <label><span>Hiring model</span><input readOnly value={String(selectedInboundLead.hiring_model || "")} /></label>
+              <label><span>Number of positions</span><input readOnly value={String(selectedInboundLead.positions || "")} /></label>
+              <label><span>Roles / functions</span><input readOnly value={String(selectedInboundLead.roles || "")} /></label>
+              <label className="full"><span>Requirement details</span><textarea readOnly value={String(selectedInboundLead.requirement_details || "")} /></label>
+              <label><span>Status</span><select value={inboundLeadDraft.status} onChange={(event) => setInboundLeadDraft((current) => ({ ...current, status: event.target.value }))}><option value="new">New</option><option value="contacted">Contacted</option><option value="qualified">Qualified</option><option value="won">Won</option><option value="not_relevant">Not relevant</option></select></label>
+              <label><span>Owner</span><select value={inboundLeadDraft.ownerUserId} onChange={(event) => setInboundLeadDraft((current) => ({ ...current, ownerUserId: event.target.value }))}><option value="">Unassigned</option>{marketingSenderOptions.map((user) => <option key={String(user.id)} value={String(user.id)}>{user.label}</option>)}</select></label>
+              <label className="full"><span>Internal notes</span><textarea value={inboundLeadDraft.internalNotes} onChange={(event) => setInboundLeadDraft((current) => ({ ...current, internalNotes: event.target.value }))} /></label>
+            </div>
+            <button type="button" disabled={saving} onClick={() => void saveInboundLead()}>Save lead</button>
+          </Section> : null}
+        </>
+      ) : null}
       {activeTab === "candidate-campaigns" ? (
         <Section kicker="Candidate campaigns" title="Recruiter outreach sent through Brevo">
           <p className="muted">Create candidate campaigns from Database Search or Captured Notes. This page keeps the history, source and delivery record in one place.</p>
@@ -36996,6 +37102,7 @@ function formatWorkspaceUserRoleLabel(roleValue = "") {
 }
 
 const MARKETING_NAV_ITEMS = [
+  { to: "/marketing/inbound-leads", label: "Inbound Leads", tab: "inbound-leads" },
   { to: "/marketing/candidate-campaigns", label: "Candidate Campaigns", tab: "candidate-campaigns" },
   { to: "/marketing/campaigns", label: "Sales Campaigns", tab: "campaigns" },
   { to: "/marketing/contacts", label: "Contact Library", tab: "prospects" },
@@ -37061,6 +37168,7 @@ function MarketingPortalApp({ token, onLogout }) {
       </aside>
       <main className="main-panel">
         <Routes>
+          <Route path="/marketing/inbound-leads" element={<MarketingModulePage token={token} initialTab="inbound-leads" showInternalTabs={false} currentUser={currentUser} users={workspaceUsers} />} />
           <Route path="/marketing/candidate-campaigns" element={<MarketingModulePage token={token} initialTab="candidate-campaigns" showInternalTabs={false} currentUser={currentUser} users={workspaceUsers} />} />
           <Route path="/marketing/contacts" element={<MarketingModulePage token={token} initialTab="prospects" showInternalTabs={false} currentUser={currentUser} users={workspaceUsers} />} />
           <Route path="/marketing/prospects" element={<Navigate to="/marketing/contacts" replace />} />
