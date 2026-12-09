@@ -19348,6 +19348,10 @@ const server = http.createServer(async (req, res) => {
         "marketing_candidate_campaign_recipients",
         `?select=campaign_id,email,state&company_id=eq.${companyId}&limit=10000`
       ).catch(() => []);
+      const salesSendRuns = await supabaseTableFetch(
+        "marketing_campaign_send_runs",
+        `?select=campaign_id,brevo_campaign_id&company_id=eq.${companyId}&limit=5000`
+      ).catch(() => []);
       const queueByCampaign = {};
       (Array.isArray(queueRows) ? queueRows : []).forEach((row) => {
         const id = String(row?.campaign_id || "").trim();
@@ -19415,6 +19419,22 @@ const server = http.createServer(async (req, res) => {
           brevoStatsAvailable = true;
         } catch {}
       }
+      const salesBrevoStatsByCampaign = new Map();
+      if (brevoConfig.enabled) {
+        await Promise.all((Array.isArray(salesSendRuns) ? salesSendRuns : []).map(async (run) => {
+          const campaignId = String(run?.campaign_id || "").trim();
+          const brevoCampaignId = Number(run?.brevo_campaign_id || 0);
+          if (!campaignId || !brevoCampaignId) return;
+          try {
+            const details = await callBrevoCandidateCampaignApi(brevoConfig, `/emailCampaigns/${encodeURIComponent(brevoCampaignId)}`, undefined, { method: "GET" });
+            const stats = details?.statistics?.globalStats || details?.statistics?.global_stats || {};
+            const current = salesBrevoStatsByCampaign.get(campaignId) || { sent: 0, bounced: 0 };
+            current.sent += Math.max(0, Number(stats?.sent || 0));
+            current.bounced += Math.max(0, Number(stats?.hardBounces || stats?.hard_bounces || 0)) + Math.max(0, Number(stats?.softBounces || stats?.soft_bounces || 0));
+            salesBrevoStatsByCampaign.set(campaignId, current);
+          } catch {}
+        }));
+      }
       const candidateCampaignIds = (Array.isArray(items) ? items : [])
         .filter((item) => /candidate|captured|recruiter[\s_-]*portal/.test(`${item?.source || ""} ${item?.audience_type || ""}`.toLowerCase()))
         .map((item) => String(item?.id || "").trim())
@@ -19474,6 +19494,7 @@ const server = http.createServer(async (req, res) => {
           const candidateBrevo = candidateBrevoStats.get(campaignId) || null;
           const localStats = snapshotStats || queueByCampaign[campaignId] || { recipients: 0, queued: 0, cancelled: 0, failed: 0, sent: 0 };
           const isSalesCampaign = String(item?.source || "").trim().toLowerCase() === "marketing_portal";
+          const salesBrevoStats = salesBrevoStatsByCampaign.get(campaignId) || null;
           const isCandidateCampaign = /candidate|captured|recruiter[\s_-]*portal/.test(`${item?.source || ""} ${item?.audience_type || ""}`.toLowerCase());
           const brevoName = `RecruitDesk · ${String(item?.name || "").trim()}`;
           const candidateStats = isCandidateCampaign && candidateBrevo?.available
@@ -19488,7 +19509,8 @@ const server = http.createServer(async (req, res) => {
           return {
             ...(byCampaign[campaignId] || { sent: 0, bounced: 0, replies: 0, total: 0 }),
             ...candidateStats,
-            sent: isSalesCampaign ? (brevoStatsAvailable ? (brevoDeliveryByName.get(brevoName)?.sent || 0) : null) : candidateStats.sent,
+            sent: isSalesCampaign ? (salesBrevoStats ? salesBrevoStats.sent : (brevoStatsAvailable ? (brevoDeliveryByName.get(brevoName)?.sent || 0) : null)) : candidateStats.sent,
+            bounced: isSalesCampaign && salesBrevoStats ? salesBrevoStats.bounced : Number(byCampaign[campaignId]?.bounced || 0),
             queued: isSalesCampaign ? (pendingCounts.get(campaignId) || 0) : candidateStats.queued
           };
         })()
@@ -20403,6 +20425,19 @@ const server = http.createServer(async (req, res) => {
         },
         prefer: "return=minimal"
       });
+      if (!usesJdAttachment && Number(sentCampaign?.brevoCampaignId || 0)) {
+        await supabaseTableFetch("marketing_campaign_send_runs", "?on_conflict=campaign_id,brevo_campaign_id&select=id", {
+          method: "POST",
+          body: {
+            id: crypto.randomUUID(), company_id: actor.companyId, campaign_id: campaignId,
+            provider: String(sentCampaign?.provider || "brevo_marketing"),
+            brevo_campaign_id: Number(sentCampaign.brevoCampaignId),
+            recipient_count: Number(sentCampaign?.recipientCount || sendNowProspects.length || 0),
+            sent_at: now, created_at: now
+          },
+          prefer: "resolution=ignore-duplicates,return=minimal"
+        });
+      }
       const recipientIdSet = new Set(
         (Array.isArray(sentCampaign?.sentProspectIds) && sentCampaign.sentProspectIds.length
           ? sentCampaign.sentProspectIds
