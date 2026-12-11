@@ -19480,9 +19480,16 @@ const server = http.createServer(async (req, res) => {
             : (savedBrevoReconciliationByCampaign.get(campaignId) || null);
           const queueStats = queueByCampaign[campaignId] || null;
           const sendRunStats = salesSendRunStats[campaignId] || null;
-          const localStats = snapshotStats || queueStats || (sendRunStats
-            ? { recipients: sendRunStats.recipients, queued: sendRunStats.queued, cancelled: 0, failed: sendRunStats.failed, sent: sendRunStats.sent }
-            : { recipients: 0, queued: 0, cancelled: 0, failed: 0, sent: 0 });
+          const queueOrEmptyStats = queueStats || { recipients: 0, queued: 0, cancelled: 0, failed: 0, sent: 0 };
+          const localStats = snapshotStats || (sendRunStats
+            ? {
+              recipients: Math.max(Number(queueOrEmptyStats.recipients || 0), Number(sendRunStats.recipients || 0)),
+              queued: Math.max(Number(queueOrEmptyStats.queued || 0), Number(sendRunStats.queued || 0)),
+              cancelled: Number(queueOrEmptyStats.cancelled || 0),
+              failed: Math.max(Number(queueOrEmptyStats.failed || 0), Number(sendRunStats.failed || 0)),
+              sent: Math.max(Number(queueOrEmptyStats.sent || 0), Number(sendRunStats.sent || 0))
+            }
+            : queueOrEmptyStats);
           const isCandidateCampaign = /candidate|captured|recruiter[\s_-]*portal/.test(`${item?.source || ""} ${item?.audience_type || ""}`.toLowerCase());
           const candidateStats = isCandidateCampaign && candidateBrevo?.available
             ? {
