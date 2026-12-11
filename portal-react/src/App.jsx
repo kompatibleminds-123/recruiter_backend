@@ -8749,6 +8749,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
   const prospectsRequestRef = useRef(0);
   const [queuePage, setQueuePage] = useState(1);
   const [queueHasMore, setQueueHasMore] = useState(false);
+  const [queueRecipientState, setQueueRecipientState] = useState("ready");
   const [sendBatchSize, setSendBatchSize] = useState(3);
   const [selectedCampaignId, setSelectedCampaignId] = useState("");
   const [templateDraft, setTemplateDraft] = useState({ name: "", subject: "", bodyText: "Hi {{name}},\n\n\nRegards,\nTeam", targetCategoriesText: "" });
@@ -8807,6 +8808,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
         : [String(item?.category || "").trim()].filter(Boolean)
     ))
   ]));
+  const selectedQueueCampaign = (campaigns || []).find((item) => String(item?.id || "") === String(selectedCampaignId || "")) || null;
   const marketingSenderOptions = useMemo(() => {
     const currentUserId = String(currentUser?.id || "").trim();
     const currentUserEmail = String(currentUser?.email || "").trim();
@@ -9026,7 +9028,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
   useEffect(() => {
     if (!selectedCampaignId) return;
     if (activeTab === "queue") {
-      void api(`/company/marketing/campaigns/${encodeURIComponent(selectedCampaignId)}/prospects?limit=100&page=${queuePage}`, token)
+      void api(`/company/marketing/campaigns/${encodeURIComponent(selectedCampaignId)}/prospects?limit=100&page=${queuePage}&state=${encodeURIComponent(queueRecipientState)}`, token)
         .then((result) => {
           const items = Array.isArray(result?.items) ? result.items : [];
           setCampaignProspects((current) => queuePage === 1 ? items : [...current, ...items]);
@@ -9066,7 +9068,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
         })
         .catch(() => {});
     }
-  }, [activeTab, editingTemplateId, queuePage, selectedCampaignId, token]);
+  }, [activeTab, editingTemplateId, queuePage, queueRecipientState, selectedCampaignId, token]);
 
   useEffect(() => {
     if (activeTab !== "prospects") return;
@@ -10591,8 +10593,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
                 <th>Attached</th>
                 <th>Sent via Brevo</th>
                 <th>Pending now</th>
-                <th>Failed / bounced</th>
-                <th>Replies</th>
+                <th>Failed</th>
                 <th>Updated</th>
                 <th>Actions</th>
               </tr>
@@ -10606,33 +10607,23 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
                   <td>{item?.status || "-"}</td>
                   <td>{Number(item?.stats?.recipients || 0)}</td>
                   <td>{item?.stats?.sent == null ? "—" : Number(item.stats.sent || 0)}</td>
-                  <td>{Number(item?.stats?.queued || 0)}</td>
-                  <td>{Number(item?.stats?.bounced || 0)}</td>
-                  <td>{Number(item?.stats?.replies || 0)}</td>
+                  <td><button className="table-metric-btn" type="button" disabled={!Number(item?.stats?.queued || 0)} onClick={() => {
+                    setSelectedCampaignId(String(item?.id || "").trim());
+                    setQueueRecipientState("ready");
+                    setQueuePage(1);
+                    setCampaignProspects([]);
+                    setActiveTab("queue");
+                  }}>{Number(item?.stats?.queued || 0)}</button></td>
+                  <td><button className="table-metric-btn" type="button" disabled={!Number(item?.stats?.failed || 0)} onClick={() => {
+                    setSelectedCampaignId(String(item?.id || "").trim());
+                    setQueueRecipientState("failed");
+                    setQueuePage(1);
+                    setCampaignProspects([]);
+                    setActiveTab("queue");
+                  }}>{Number(item?.stats?.failed || 0)}</button></td>
                   <td>{item?.updated_at ? new Date(item.updated_at).toLocaleString() : "-"}</td>
                   <td>
                     <div className="button-row tight" style={{ flexWrap: "nowrap" }}>
-                      <button className="ghost-btn" style={{ whiteSpace: "nowrap" }} type="button" disabled={!Number(item?.stats?.queued || 0)} onClick={() => {
-                        setSelectedCampaignId(String(item?.id || "").trim());
-                        setQueuePage(1);
-                        setCampaignProspects([]);
-                        setActiveTab("queue");
-                      }}>View pending ({Number(item?.stats?.queued || 0)})</button>
-                      <button className="ghost-btn" style={{ whiteSpace: "nowrap" }} type="button" disabled={saving || !Number(item?.stats?.queued || 0) || String(item?.status || "").toLowerCase() !== "active"} onClick={() => void (async () => {
-                        setSaving(true);
-                        try {
-                          await launchSelectedProspectsNow({
-                            campaignId: String(item?.id || "").trim(),
-                            campaignName: String(item?.name || "selected campaign").trim(),
-                            selectedCount: 0,
-                            pendingCount: Number(item?.stats?.queued || 0)
-                          });
-                        } catch (error) {
-                          setErr(error);
-                        } finally {
-                          setSaving(false);
-                        }
-                      })()}>Send pending ({Number(item?.stats?.queued || 0)})</button>
                       <button className="ghost-btn" type="button" onClick={() => startCampaignEdit(item)}>Edit</button>
                       <button className="ghost-btn" type="button" disabled={saving} onClick={() => void duplicateSalesCampaign(item)}>Reuse template</button>
                       <button className="ghost-btn" type="button" onClick={() => void (async () => {
@@ -10660,7 +10651,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
       {activeTab === "queue" ? (
       <>
       <Section kicker="Campaign Prospects" title="Campaign Prospect Queue">
-        <p className="muted">Recipients listed below are the actual contacts still pending for the selected campaign. Sent contacts are not shown here and will not be resent.</p>
+        <p className="muted">Recipients listed below are the locally saved {queueRecipientState === "failed" ? "failed" : "pending"} contacts for the selected campaign.</p>
         <div className="button-row tight" style={{ marginBottom: 10, flexWrap: "wrap" }}>
           <label style={{ minWidth: 280 }}>
             <span>Campaign</span>
@@ -10672,6 +10663,31 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
               {(campaigns || []).map((campaign) => <option key={`queue-campaign-${campaign?.id || ""}`} value={String(campaign?.id || "")}>{campaign?.name || "Untitled campaign"}</option>)}
             </select>
           </label>
+          <button className="ghost-btn" type="button" disabled={queueRecipientState === "ready"} onClick={() => {
+            setQueueRecipientState("ready");
+            setQueuePage(1);
+            setCampaignProspects([]);
+          }}>Pending</button>
+          <button className="ghost-btn" type="button" disabled={queueRecipientState === "failed"} onClick={() => {
+            setQueueRecipientState("failed");
+            setQueuePage(1);
+            setCampaignProspects([]);
+          }}>Failed</button>
+          {queueRecipientState === "ready" ? <button className="ghost-btn" type="button" disabled={saving || !Number(selectedQueueCampaign?.stats?.queued || 0) || String(selectedQueueCampaign?.status || "").toLowerCase() !== "active"} onClick={() => void (async () => {
+            setSaving(true);
+            try {
+              await launchSelectedProspectsNow({
+                campaignId: String(selectedQueueCampaign?.id || "").trim(),
+                campaignName: String(selectedQueueCampaign?.name || "selected campaign").trim(),
+                selectedCount: 0,
+                pendingCount: Number(selectedQueueCampaign?.stats?.queued || 0)
+              });
+            } catch (error) {
+              setErr(error);
+            } finally {
+              setSaving(false);
+            }
+          })()}>Send pending ({Number(selectedQueueCampaign?.stats?.queued || 0)})</button> : null}
           <button className="ghost-btn" type="button" onClick={() => setActiveTab("campaigns")}>Back to sales campaigns</button>
         </div>
         <div className="table-wrap">
@@ -10687,7 +10703,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
               </tr>
             </thead>
             <tbody>
-              {campaignProspects.filter((item) => String(item?.state || "").trim().toLowerCase() === "ready").map((item) => (
+              {campaignProspects.map((item) => (
                 <tr key={String(item?.id || "")}>
                   <td>{item?.prospect?.name || "-"}</td>
                   <td>{item?.prospect?.email || "-"}</td>
@@ -10697,8 +10713,8 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
                   <td>{item?.lastSentAt ? new Date(item.lastSentAt).toLocaleString() : "-"}</td>
                 </tr>
               ))}
-              {!campaignProspects.filter((item) => String(item?.state || "").trim().toLowerCase() === "ready").length ? (
-                <tr><td colSpan="6"><div className="empty-state compact-empty">No prospects linked to selected campaign yet.</div></td></tr>
+              {!campaignProspects.length ? (
+                <tr><td colSpan="6"><div className="empty-state compact-empty">No {queueRecipientState === "failed" ? "failed" : "pending"} prospects in this campaign.</div></td></tr>
               ) : null}
             </tbody>
           </table>

@@ -19359,7 +19359,7 @@ const server = http.createServer(async (req, res) => {
         fromIso ? `event_at=gte.${encodeURIComponent(fromIso)}` : "",
         toIso ? `event_at=lte.${encodeURIComponent(toIso)}` : ""
       ].filter(Boolean).join("&");
-      const [events, queueRows, candidateSnapshotRows, savedBrevoReconciliations, salesSendRuns] = await Promise.all([
+      const [events, queueRows, candidateSnapshotRows, salesSendRuns] = await Promise.all([
         supabaseTableFetch(
           "marketing_message_events",
           `?select=campaign_id,prospect_id,event_type&company_id=eq.${companyId}${eventDateFilters ? `&${eventDateFilters}` : ""}&limit=10000`
@@ -19371,10 +19371,6 @@ const server = http.createServer(async (req, res) => {
         supabaseTableFetch(
           "marketing_candidate_campaign_recipients",
           `?select=campaign_id,email,state&company_id=eq.${companyId}&limit=10000`
-        ).catch(() => []),
-        supabaseTableFetch(
-          "marketing_campaign_brevo_reconciliations",
-          `?select=campaign_id,sent_count,failed_count,reconciled_at&company_id=eq.${companyId}&limit=5000`
         ).catch(() => []),
         supabaseTableFetch(
           "marketing_campaign_send_runs",
@@ -19399,10 +19395,6 @@ const server = http.createServer(async (req, res) => {
         if (type === "bounce" || type === "bounced" || type === "failed") byCampaign[id].bounced += 1;
         if (type === "reply" || type === "replied") byCampaign[id].replies += 1;
       });
-      const savedBrevoReconciliationByCampaign = new Map((Array.isArray(savedBrevoReconciliations) ? savedBrevoReconciliations : []).map((row) => [
-        String(row?.campaign_id || "").trim(),
-        { available: true, sent: Math.max(0, Number(row?.sent_count || 0)), failed: Math.max(0, Number(row?.failed_count || 0)) }
-      ]));
       const queueByCampaign = {};
       (Array.isArray(queueRows) ? queueRows : []).forEach((row) => {
         const id = String(row?.campaign_id || "").trim();
@@ -19457,8 +19449,6 @@ const server = http.createServer(async (req, res) => {
         if (state === "failed") stats.failed += 1;
         if (state === "skipped") stats.skipped += 1;
       });
-      const candidateBrevoRows = Array.from(savedBrevoReconciliationByCampaign.entries()).map(([campaignId, stats]) => [campaignId, stats]);
-      const candidateBrevoStats = new Map(candidateBrevoRows);
       const salesSendRunStats = {};
       (Array.isArray(salesSendRuns) ? salesSendRuns : []).forEach((row) => {
         const campaignId = String(row?.campaign_id || "").trim();
@@ -19475,9 +19465,6 @@ const server = http.createServer(async (req, res) => {
         stats: (() => {
           const campaignId = String(item?.id || "").trim();
           const snapshotStats = candidateSnapshotByCampaign[campaignId] || null;
-          const candidateBrevo = candidateBrevoStats.get(campaignId)?.available
-            ? candidateBrevoStats.get(campaignId)
-            : (savedBrevoReconciliationByCampaign.get(campaignId) || null);
           const queueStats = queueByCampaign[campaignId] || null;
           const sendRunStats = salesSendRunStats[campaignId] || null;
           const queueOrEmptyStats = queueStats || { recipients: 0, queued: 0, cancelled: 0, failed: 0, sent: 0 };
@@ -19490,22 +19477,12 @@ const server = http.createServer(async (req, res) => {
               sent: Math.max(Number(queueOrEmptyStats.sent || 0), Number(sendRunStats.sent || 0))
             }
             : queueOrEmptyStats);
-          const isCandidateCampaign = /candidate|captured|recruiter[\s_-]*portal/.test(`${item?.source || ""} ${item?.audience_type || ""}`.toLowerCase());
-          const candidateStats = isCandidateCampaign && candidateBrevo?.available
-            ? {
-              ...localStats,
-              recipients: Math.max(Number(localStats.recipients || 0), candidateBrevo.sent),
-              sent: candidateBrevo.sent,
-              failed: candidateBrevo.failed,
-              queued: Math.max(0, Math.max(Number(localStats.recipients || 0), candidateBrevo.sent) - candidateBrevo.sent)
-            }
-            : localStats;
           return {
             ...(byCampaign[campaignId] || { sent: 0, bounced: 0, replies: 0, total: 0 }),
-            ...candidateStats,
-            sent: candidateStats.sent,
+            ...localStats,
+            sent: localStats.sent,
             bounced: Number(byCampaign[campaignId]?.bounced || 0),
-            queued: candidateStats.queued
+            queued: localStats.queued
           };
         })()
       }));
@@ -19763,9 +19740,11 @@ const server = http.createServer(async (req, res) => {
       const limit = Math.max(1, Math.min(100, Number(requestUrl.searchParams.get("limit") || 100)));
       const page = Math.max(1, Number(requestUrl.searchParams.get("page") || 1));
       const offset = (page - 1) * limit;
+      const requestedState = String(requestUrl.searchParams.get("state") || "ready").trim().toLowerCase();
+      const recipientState = ["ready", "failed"].includes(requestedState) ? requestedState : "ready";
       const rows = await supabaseTableFetch(
         "marketing_campaign_prospects",
-        `?select=id,state,last_sent_at,updated_at,prospect_id&company_id=eq.${companyId}&campaign_id=eq.${campaignId}&state=eq.ready&order=updated_at.desc&limit=5000`
+        `?select=id,state,last_sent_at,updated_at,prospect_id&company_id=eq.${companyId}&campaign_id=eq.${campaignId}&state=eq.${recipientState}&order=updated_at.desc&limit=5000`
       );
       const queueRows = Array.isArray(rows) ? rows : [];
       const prospectIds = Array.from(new Set(queueRows.map((row) => String(row?.prospect_id || "").trim()).filter(Boolean)));
@@ -19791,7 +19770,7 @@ const server = http.createServer(async (req, res) => {
         prospectId: String(row?.prospect_id || "").trim(),
         prospect: prospectMap.get(String(row?.prospect_id || "").trim()) || null
       }));
-      sendJson(res, 200, { ok: true, result: { items, page, limit, hasMore: visibleQueueRows.length > offset + limit } });
+      sendJson(res, 200, { ok: true, result: { items, state: recipientState, page, limit, hasMore: visibleQueueRows.length > offset + limit } });
     } catch (error) {
       sendJson(res, 400, { ok: false, error: String(error?.message || error) });
     }
