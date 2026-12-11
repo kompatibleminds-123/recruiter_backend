@@ -19378,7 +19378,7 @@ const server = http.createServer(async (req, res) => {
         ).catch(() => []),
         supabaseTableFetch(
           "marketing_campaign_send_runs",
-          `?select=campaign_id,recipient_count,sent_at&company_id=eq.${companyId}&limit=5000`
+          `?select=campaign_id,recipient_count,attached_count,sent_count,pending_count,failed_count,sent_at&company_id=eq.${companyId}&limit=5000`
         ).catch(() => [])
       ]);
       const byCampaign = {};
@@ -19463,10 +19463,12 @@ const server = http.createServer(async (req, res) => {
       (Array.isArray(salesSendRuns) ? salesSendRuns : []).forEach((row) => {
         const campaignId = String(row?.campaign_id || "").trim();
         if (!campaignId) return;
-        if (!salesSendRunStats[campaignId]) salesSendRunStats[campaignId] = { recipients: 0, sent: 0 };
+        if (!salesSendRunStats[campaignId]) salesSendRunStats[campaignId] = { recipients: 0, sent: 0, queued: 0, failed: 0 };
         const recipientCount = Math.max(0, Number(row?.recipient_count || 0));
-        salesSendRunStats[campaignId].recipients += recipientCount;
-        salesSendRunStats[campaignId].sent += recipientCount;
+        salesSendRunStats[campaignId].recipients += Math.max(0, Number(row?.attached_count ?? recipientCount));
+        salesSendRunStats[campaignId].sent += Math.max(0, Number(row?.sent_count ?? recipientCount));
+        salesSendRunStats[campaignId].queued += Math.max(0, Number(row?.pending_count || 0));
+        salesSendRunStats[campaignId].failed += Math.max(0, Number(row?.failed_count || 0));
       });
       const nextItems = (Array.isArray(items) ? items : []).map((item) => ({
         ...item,
@@ -19479,7 +19481,7 @@ const server = http.createServer(async (req, res) => {
           const queueStats = queueByCampaign[campaignId] || null;
           const sendRunStats = salesSendRunStats[campaignId] || null;
           const localStats = snapshotStats || queueStats || (sendRunStats
-            ? { recipients: sendRunStats.recipients, queued: 0, cancelled: 0, failed: 0, sent: sendRunStats.sent }
+            ? { recipients: sendRunStats.recipients, queued: sendRunStats.queued, cancelled: 0, failed: sendRunStats.failed, sent: sendRunStats.sent }
             : { recipients: 0, queued: 0, cancelled: 0, failed: 0, sent: 0 });
           const isCandidateCampaign = /candidate|captured|recruiter[\s_-]*portal/.test(`${item?.source || ""} ${item?.audience_type || ""}`.toLowerCase());
           const candidateStats = isCandidateCampaign && candidateBrevo?.available
@@ -20285,7 +20287,7 @@ const server = http.createServer(async (req, res) => {
       const queuedCount = usesJdAttachment
         ? deliverableProspects.length
         : Math.max(0, deliverableProspects.length - scheduledTodayCount);
-      const hasBackgroundQueue = usesJdAttachment || queuedCount > 0 || invalidEmailProspects.length > 0;
+      const hasBackgroundQueue = usesJdAttachment || queuedCount > 0;
       const companyUsers = await listCompanyUsers(String(actor.companyId || "").trim()).catch(() => []);
       const senderUserId = String(campaign?.sender_user_id || actor.id || "").trim();
       const senderUser = (Array.isArray(companyUsers) ? companyUsers : []).find((item) => String(item?.id || "").trim() === senderUserId) || actor;
@@ -20371,6 +20373,10 @@ const server = http.createServer(async (req, res) => {
             provider: String(sentCampaign?.provider || "brevo_marketing"),
             brevo_campaign_id: Number(sentCampaign.brevoCampaignId),
             recipient_count: Number(sentCampaign?.recipientCount || sendNowProspects.length || 0),
+            attached_count: prospects.length,
+            sent_count: Number(sentCampaign?.recipientCount || sendNowProspects.length || 0),
+            pending_count: queuedCount,
+            failed_count: invalidEmailProspects.length,
             sent_at: now, created_at: now
           },
           prefer: "resolution=ignore-duplicates,return=minimal"
@@ -20384,6 +20390,29 @@ const server = http.createServer(async (req, res) => {
           .filter(Boolean)
       );
       const sentQueueRows = pendingQueueRows.filter((row) => recipientIdSet.has(String(row?.prospect_id || "").trim()));
+      const invalidProspectIdSet = new Set(invalidEmailProspects.map((item) => String(item?.id || "").trim()).filter(Boolean));
+      const failedQueueRows = pendingQueueRows.filter((row) => invalidProspectIdSet.has(String(row?.prospect_id || "").trim()));
+      for (let index = 0; index < failedQueueRows.length; index += 200) {
+        const batch = failedQueueRows.slice(index, index + 200);
+        const linkIds = batch.map((row) => String(row?.id || "").trim()).filter(Boolean);
+        if (linkIds.length) {
+          const inClause = linkIds.map((id) => `"${id.replace(/"/g, "")}"`).join(",");
+          await supabaseTableFetch("marketing_campaign_prospects", `?id=in.(${inClause})&select=id`, {
+            method: "PATCH",
+            body: { state: "failed", updated_at: now },
+            prefer: "return=minimal"
+          });
+        }
+        await supabaseTableFetch("marketing_message_events", "?select=id", {
+          method: "POST",
+          body: batch.map((row) => ({
+            id: crypto.randomUUID(), company_id: actor.companyId, campaign_id: campaignId,
+            prospect_id: row.prospect_id, event_type: "failed", event_at: now,
+            meta: { provider: "local_validation", reason: "invalid_email" }
+          })),
+          prefer: "return=minimal"
+        });
+      }
       for (let index = 0; index < sentQueueRows.length; index += 200) {
         const batch = sentQueueRows.slice(index, index + 200);
         const linkIds = batch.map((row) => String(row?.id || "").trim()).filter(Boolean);
