@@ -19379,6 +19379,7 @@ const server = http.createServer(async (req, res) => {
       ]);
       const byCampaign = {};
       const sentProspectIdsByCampaign = new Map();
+      const failedProspectIdsByCampaign = new Map();
       (Array.isArray(events) ? events : []).forEach((row) => {
         const id = String(row?.campaign_id || "").trim();
         if (!id) return;
@@ -19392,7 +19393,14 @@ const server = http.createServer(async (req, res) => {
             sentProspectIdsByCampaign.get(id).add(prospectId);
           }
         }
-        if (type === "bounce" || type === "bounced" || type === "failed") byCampaign[id].bounced += 1;
+        if (type === "bounce" || type === "bounced" || type === "failed") {
+          byCampaign[id].bounced += 1;
+          const prospectId = String(row?.prospect_id || "").trim();
+          if (prospectId) {
+            if (!failedProspectIdsByCampaign.has(id)) failedProspectIdsByCampaign.set(id, new Set());
+            failedProspectIdsByCampaign.get(id).add(prospectId);
+          }
+        }
         if (type === "reply" || type === "replied") byCampaign[id].replies += 1;
       });
       const queueByCampaign = {};
@@ -19465,10 +19473,27 @@ const server = http.createServer(async (req, res) => {
         stats: (() => {
           const campaignId = String(item?.id || "").trim();
           const snapshotStats = candidateSnapshotByCampaign[campaignId] || null;
+          const isCandidateCampaign = /candidate|captured|recruiter[\s_-]*portal/.test(`${item?.source || ""} ${item?.audience_type || ""}`.toLowerCase());
+          const candidateEventSent = (sentProspectIdsByCampaign.get(campaignId) || new Set()).size;
+          const candidateEventFailed = (failedProspectIdsByCampaign.get(campaignId) || new Set()).size;
+          const candidateLocalStats = isCandidateCampaign && snapshotStats
+            ? (() => {
+              const sent = Math.max(Number(snapshotStats.sent || 0), candidateEventSent);
+              const failed = Math.max(Number(snapshotStats.failed || 0), candidateEventFailed);
+              const recipients = Math.max(Number(snapshotStats.recipients || 0), sent + failed);
+              return {
+                ...snapshotStats,
+                recipients,
+                sent,
+                failed,
+                queued: Math.max(Number(snapshotStats.queued || 0), Math.max(0, recipients - sent - failed))
+              };
+            })()
+            : null;
           const queueStats = queueByCampaign[campaignId] || null;
           const sendRunStats = salesSendRunStats[campaignId] || null;
           const queueOrEmptyStats = queueStats || { recipients: 0, queued: 0, cancelled: 0, failed: 0, sent: 0 };
-          const localStats = snapshotStats || (sendRunStats
+          const localStats = candidateLocalStats || snapshotStats || (sendRunStats
             ? {
               recipients: Math.max(Number(queueOrEmptyStats.recipients || 0), Number(sendRunStats.recipients || 0)),
               queued: Math.max(Number(queueOrEmptyStats.queued || 0), Number(sendRunStats.queued || 0)),
