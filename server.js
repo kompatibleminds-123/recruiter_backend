@@ -19343,10 +19343,24 @@ const server = http.createServer(async (req, res) => {
         fromIso ? `event_at=gte.${encodeURIComponent(fromIso)}` : "",
         toIso ? `event_at=lte.${encodeURIComponent(toIso)}` : ""
       ].filter(Boolean).join("&");
-      const events = await supabaseTableFetch(
-        "marketing_message_events",
-        `?select=campaign_id,prospect_id,event_type&company_id=eq.${companyId}${eventDateFilters ? `&${eventDateFilters}` : ""}&limit=10000`
-      ).catch(() => []);
+      const [events, queueRows, candidateSnapshotRows, savedBrevoReconciliations] = await Promise.all([
+        supabaseTableFetch(
+          "marketing_message_events",
+          `?select=campaign_id,prospect_id,event_type&company_id=eq.${companyId}${eventDateFilters ? `&${eventDateFilters}` : ""}&limit=10000`
+        ).catch(() => []),
+        supabaseTableFetch(
+          "marketing_campaign_prospects",
+          `?select=campaign_id,prospect_id,state&company_id=eq.${companyId}&limit=10000`
+        ).catch(() => []),
+        supabaseTableFetch(
+          "marketing_candidate_campaign_recipients",
+          `?select=campaign_id,email,state&company_id=eq.${companyId}&limit=10000`
+        ).catch(() => []),
+        supabaseTableFetch(
+          "marketing_campaign_brevo_reconciliations",
+          `?select=campaign_id,sent_count,failed_count,reconciled_at&company_id=eq.${companyId}&limit=5000`
+        ).catch(() => [])
+      ]);
       const byCampaign = {};
       const sentProspectIdsByCampaign = new Map();
       (Array.isArray(events) ? events : []).forEach((row) => {
@@ -19365,18 +19379,6 @@ const server = http.createServer(async (req, res) => {
         if (type === "bounce" || type === "bounced" || type === "failed") byCampaign[id].bounced += 1;
         if (type === "reply" || type === "replied") byCampaign[id].replies += 1;
       });
-      const queueRows = await supabaseTableFetch(
-        "marketing_campaign_prospects",
-        `?select=campaign_id,prospect_id,state&company_id=eq.${companyId}&limit=10000`
-      ).catch(() => []);
-      const candidateSnapshotRows = await supabaseTableFetch(
-        "marketing_candidate_campaign_recipients",
-        `?select=campaign_id,email,state&company_id=eq.${companyId}&limit=10000`
-      ).catch(() => []);
-      const savedBrevoReconciliations = await supabaseTableFetch(
-        "marketing_campaign_brevo_reconciliations",
-        `?select=campaign_id,sent_count,failed_count,reconciled_at&company_id=eq.${companyId}&limit=5000`
-      ).catch(() => []);
       const savedBrevoReconciliationByCampaign = new Map((Array.isArray(savedBrevoReconciliations) ? savedBrevoReconciliations : []).map((row) => [
         String(row?.campaign_id || "").trim(),
         { available: true, sent: Math.max(0, Number(row?.sent_count || 0)), failed: Math.max(0, Number(row?.failed_count || 0)) }
@@ -19437,18 +19439,6 @@ const server = http.createServer(async (req, res) => {
       });
       const candidateBrevoRows = Array.from(savedBrevoReconciliationByCampaign.entries()).map(([campaignId, stats]) => [campaignId, stats]);
       const candidateBrevoStats = new Map(candidateBrevoRows);
-      const pendingCounts = new Map(await Promise.all((Array.isArray(items) ? items : []).map(async (item) => {
-        const campaignId = String(item?.id || "").trim();
-        if (!campaignId) return [campaignId, 0];
-        const isSalesCampaign = String(item?.source || "").trim().toLowerCase() === "marketing_portal";
-        if (!isSalesCampaign) return [campaignId, null];
-        const pendingRows = await supabaseTableFetch(
-          "marketing_campaign_prospects",
-          `?select=prospect_id&company_id=eq.${companyId}&campaign_id=eq.${encodeURIComponent(campaignId)}&state=eq.ready&limit=5000`
-        ).catch(() => []);
-        const readyRows = Array.isArray(pendingRows) ? pendingRows : [];
-        return [campaignId, readyRows.length];
-      })));
       const nextItems = (Array.isArray(items) ? items : []).map((item) => ({
         ...item,
         stats: (() => {
@@ -19458,7 +19448,6 @@ const server = http.createServer(async (req, res) => {
             ? candidateBrevoStats.get(campaignId)
             : (savedBrevoReconciliationByCampaign.get(campaignId) || null);
           const localStats = snapshotStats || queueByCampaign[campaignId] || { recipients: 0, queued: 0, cancelled: 0, failed: 0, sent: 0 };
-          const isSalesCampaign = String(item?.source || "").trim().toLowerCase() === "marketing_portal";
           const isCandidateCampaign = /candidate|captured|recruiter[\s_-]*portal/.test(`${item?.source || ""} ${item?.audience_type || ""}`.toLowerCase());
           const candidateStats = isCandidateCampaign && candidateBrevo?.available
             ? {
@@ -19474,7 +19463,7 @@ const server = http.createServer(async (req, res) => {
             ...candidateStats,
             sent: candidateStats.sent,
             bounced: Number(byCampaign[campaignId]?.bounced || 0),
-            queued: isSalesCampaign ? (pendingCounts.get(campaignId) || 0) : candidateStats.queued
+            queued: candidateStats.queued
           };
         })()
       }));
