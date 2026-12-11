@@ -7780,9 +7780,6 @@ async function processMarketingWorkerTickForActor(actor, options = {}) {
       }
     }
   }
-  if (requestedCampaignId && candidateCampaignProcessed && brevoConfig.enabled) {
-    await saveBrevoCampaignReconciliation(brevoConfig, String(actor?.companyId || "").trim(), requestedCampaignId).catch(() => null);
-  }
   return { sent, failed };
 }
 
@@ -19776,16 +19773,7 @@ const server = http.createServer(async (req, res) => {
           prospectMap.set(id, item);
         });
       }
-      let visibleQueueRows = queueRows;
-      if (String(campaignAccess?.source || "").trim().toLowerCase() === "marketing_portal") {
-        const brevoConfig = getBrevoCandidateCampaignConfig();
-        if (brevoConfig.enabled) {
-          const delivery = await listBrevoSentAudienceEmails(brevoConfig, campaignAccess?.name || "").catch(() => null);
-          if (delivery?.emails?.size) {
-            visibleQueueRows = queueRows.filter((row) => !delivery.emails.has(normalizeMarketingEmail(prospectMap.get(String(row?.prospect_id || "").trim())?.email || "")));
-          }
-        }
-      }
+      const visibleQueueRows = queueRows;
       const items = visibleQueueRows.slice(offset, offset + limit).map((row) => ({
         id: row?.id,
         state: String(row?.state || "").trim(),
@@ -20202,40 +20190,7 @@ const server = http.createServer(async (req, res) => {
       const campaignId = String(requestUrl.pathname.replace(/^\/company\/marketing\/campaigns\//, "").replace(/\/sync-brevo$/, "")).trim();
       const campaignAccess = await getMarketingCampaignForActor(actor, campaignId);
       if (!campaignAccess) throw new Error("Campaign not found or not accessible.");
-      const companyId = encodeURIComponent(String(actor.companyId || "").trim());
-      const campaignRows = await supabaseTableFetch(
-        "marketing_campaigns",
-        `?select=id,name&company_id=eq.${companyId}&id=eq.${encodeURIComponent(campaignId)}&limit=1`
-      );
-      const campaign = Array.isArray(campaignRows) && campaignRows.length ? campaignRows[0] : null;
-      if (!campaign) throw new Error("Campaign not found.");
-      const brevoConfig = getBrevoCandidateCampaignConfig();
-      if (!brevoConfig.enabled) throw new Error("Brevo is not configured on the server.");
-      const synced = await listBrevoSentAudienceEmails(brevoConfig, campaign.name);
-      if (!synced.listCount) throw new Error("No sent Brevo audience lists were found for this campaign.");
-      const links = await supabaseTableFetch(
-        "marketing_campaign_prospects",
-        `?select=id,prospect_id,state&company_id=eq.${companyId}&campaign_id=eq.${encodeURIComponent(campaignId)}&limit=5000`
-      );
-      const safeLinks = Array.isArray(links) ? links : [];
-      const prospectIds = Array.from(new Set(safeLinks.map((row) => String(row?.prospect_id || "").trim()).filter(Boolean)));
-      const prospects = prospectIds.length
-        ? await supabaseTableFetch("marketing_prospects", `?select=id,email&company_id=eq.${companyId}&id=in.(${prospectIds.map((id) => `"${id.replace(/"/g, "")}"`).join(",")})&limit=5000`)
-        : [];
-      const sentProspectIds = new Set(
-        (Array.isArray(prospects) ? prospects : [])
-          .filter((prospect) => synced.emails.has(normalizeMarketingEmail(prospect?.email || "")))
-          .map((prospect) => String(prospect?.id || "").trim())
-          .filter(Boolean)
-      );
-      const now = toIsoNow();
-      const matchedLinks = safeLinks.filter((row) => sentProspectIds.has(String(row?.prospect_id || "").trim()));
-      await Promise.all(matchedLinks.map((row) => supabaseTableFetch(
-        "marketing_campaign_prospects",
-        `?id=eq.${encodeURIComponent(String(row?.id || ""))}&company_id=eq.${companyId}&select=*`,
-        { method: "PATCH", body: { state: "sent", last_sent_at: now, updated_at: now }, prefer: "return=minimal" }
-      )));
-      sendJson(res, 200, { ok: true, result: { audienceLists: synced.listCount, markedSent: matchedLinks.length, attached: safeLinks.length, pending: Math.max(0, safeLinks.length - matchedLinks.length) } });
+      sendJson(res, 200, { ok: true, result: { campaignId, disabled: true, message: "Brevo reporting sync is disabled. Campaign totals use locally saved delivery records." } });
     } catch (error) {
       sendJson(res, 400, { ok: false, error: String(error?.message || error) });
     }
