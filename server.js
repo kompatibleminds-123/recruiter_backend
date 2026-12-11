@@ -20411,25 +20411,31 @@ const server = http.createServer(async (req, res) => {
           .map((id) => String(id || "").trim())
           .filter(Boolean)
       );
-      await Promise.all(pendingQueueRows.filter((row) => recipientIdSet.has(String(row?.prospect_id || "").trim())).map(async (row) => {
-        await supabaseTableFetch("marketing_campaign_prospects", `?id=eq.${encodeURIComponent(String(row.id || ""))}&select=*`, {
-          method: "PATCH",
-          body: { state: "sent", last_sent_at: now, updated_at: now },
-          prefer: "return=minimal"
-        });
+      const sentQueueRows = pendingQueueRows.filter((row) => recipientIdSet.has(String(row?.prospect_id || "").trim()));
+      for (let index = 0; index < sentQueueRows.length; index += 200) {
+        const batch = sentQueueRows.slice(index, index + 200);
+        const linkIds = batch.map((row) => String(row?.id || "").trim()).filter(Boolean);
+        if (linkIds.length) {
+          const inClause = linkIds.map((id) => `"${id.replace(/"/g, "")}"`).join(",");
+          await supabaseTableFetch("marketing_campaign_prospects", `?id=in.(${inClause})&select=id`, {
+            method: "PATCH",
+            body: { state: "sent", last_sent_at: now, updated_at: now },
+            prefer: "return=minimal"
+          });
+        }
         await supabaseTableFetch("marketing_message_events", "?select=id", {
           method: "POST",
-          body: {
+          body: batch.map((row) => ({
             id: crypto.randomUUID(), company_id: actor.companyId, campaign_id: campaignId,
             prospect_id: row.prospect_id, event_type: "sent", event_at: now,
             meta: {
               provider: String(sentCampaign?.provider || "brevo_marketing"),
               ...(sentCampaign?.brevoCampaignId ? { brevoCampaignId: sentCampaign.brevoCampaignId } : {})
             }
-          },
+          })),
           prefer: "return=minimal"
         });
-      }));
+      }
       sendJson(res, 200, {
         ok: true,
         result: {
