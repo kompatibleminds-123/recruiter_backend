@@ -4051,9 +4051,10 @@ function api(path, token, method = "GET", body = null, { preserveEnvelope = fals
   // Avoid indefinite "Saving..." states on network/server issues.
   // Assessments/candidate writes can take longer, so give them a bigger budget.
   const timeoutMs =
-    safeMethod !== "GET" && /\/company\/assessments\b/.test(safePath) ? 60000
-      : safeMethod !== "GET" ? 45000
-        : 30000;
+    safeMethod !== "GET" && /\/company\/marketing\/campaigns\/[^/]+\/send-brevo$/.test(safePath) ? 180000
+      : safeMethod !== "GET" && /\/company\/assessments\b/.test(safePath) ? 60000
+        : safeMethod !== "GET" ? 45000
+          : 30000;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   return fetch(path, {
     method,

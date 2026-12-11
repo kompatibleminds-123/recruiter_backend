@@ -6640,6 +6640,40 @@ async function ensureBrevoRecruitDeskContactAttributes(config) {
   }
 }
 
+async function importBrevoCampaignAudience(config, audience = [], listIds = []) {
+  const contacts = (Array.isArray(audience) ? audience : [])
+    .map((prospect) => ({
+      email: normalizeMarketingEmail(prospect?.email || ""),
+      attributes: {
+        RD_NAME: String(prospect?.name || "").trim(),
+        RD_FIRST_NAME: extractSafeFirstName(String(prospect?.name || "").trim()),
+        RD_COMPANY: String(prospect?.company_name || prospect?.companyName || "").trim()
+      }
+    }))
+    .filter((contact) => contact.email);
+  if (!contacts.length) throw new Error("No valid campaign contacts are available to import into Brevo.");
+  const imported = await callBrevoCandidateCampaignApi(config, "/contacts/import", {
+    listIds: Array.from(new Set((Array.isArray(listIds) ? listIds : []).map(Number).filter(Boolean))),
+    jsonBody: contacts,
+    updateExistingContacts: true,
+    emptyContactsAttributes: false,
+    emailBlacklist: false,
+    smsBlacklist: false
+  });
+  const processId = Number(imported?.processId || imported?.process_id || 0);
+  if (!processId) throw new Error("Brevo did not confirm the campaign contact import.");
+  for (let attempt = 0; attempt < 18; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    const process = await callBrevoCandidateCampaignApi(config, `/processes/${encodeURIComponent(processId)}`, undefined, { method: "GET" });
+    const status = String(process?.status || "").trim().toLowerCase();
+    if (["completed", "complete", "success", "succeeded"].includes(status)) return process;
+    if (["failed", "error", "cancelled", "canceled"].includes(status)) {
+      throw new Error(`Brevo contact import ${status}.`);
+    }
+  }
+  throw new Error("Brevo is still preparing the campaign recipients. Please wait one minute before retrying.");
+}
+
 function convertRecruitDeskPlaceholdersForBrevo(template = "") {
   return String(template || "")
     .replace(/{{\s*(?:candidate_?name|name)\s*}}/gi, BREVO_CONTACT_PLACEHOLDER_TOKENS.name)
@@ -6665,22 +6699,7 @@ async function createAndSendBrevoMarketingCampaign(config, senderActor = {}, cam
   if (audience.length > config.dailyCap) throw new Error(`This campaign has ${audience.length} recipients. Your RecruitDesk Brevo safety limit is ${config.dailyCap} per day.`);
   const audienceListId = await createBrevoCampaignAudienceList(config, campaign);
   await ensureBrevoRecruitDeskContactAttributes(config);
-  for (let index = 0; index < audience.length; index += 3) {
-    const batch = audience.slice(index, index + 3);
-    await Promise.all(batch.map((prospect) => callBrevoCandidateCampaignApi(config, "/contacts", {
-      email: normalizeMarketingEmail(prospect.email),
-      listIds: Array.from(new Set([config.listId, audienceListId].filter(Boolean))),
-      attributes: {
-        RD_NAME: String(prospect?.name || "").trim(),
-        RD_FIRST_NAME: extractSafeFirstName(String(prospect?.name || "").trim()),
-        RD_COMPANY: String(prospect?.company_name || prospect?.companyName || "").trim()
-      },
-      updateEnabled: true
-    })));
-    if (index + batch.length < audience.length) {
-      await new Promise((resolve) => setTimeout(resolve, 150));
-    }
-  }
+  await importBrevoCampaignAudience(config, audience, [config.listId, audienceListId]);
   const senderName = resolveMarketingSenderName(senderActor, config.senderName);
   const requestedSenderEmail = normalizeMarketingEmail(senderActor?.email || "");
   const senderEmail = isKompatibleMindsMarketingEmail(requestedSenderEmail) ? requestedSenderEmail : config.senderEmail;
