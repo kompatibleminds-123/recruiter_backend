@@ -19362,7 +19362,7 @@ const server = http.createServer(async (req, res) => {
         fromIso ? `event_at=gte.${encodeURIComponent(fromIso)}` : "",
         toIso ? `event_at=lte.${encodeURIComponent(toIso)}` : ""
       ].filter(Boolean).join("&");
-      const [events, queueRows, candidateSnapshotRows, savedBrevoReconciliations] = await Promise.all([
+      const [events, queueRows, candidateSnapshotRows, savedBrevoReconciliations, salesSendRuns] = await Promise.all([
         supabaseTableFetch(
           "marketing_message_events",
           `?select=campaign_id,prospect_id,event_type&company_id=eq.${companyId}${eventDateFilters ? `&${eventDateFilters}` : ""}&limit=10000`
@@ -19378,6 +19378,10 @@ const server = http.createServer(async (req, res) => {
         supabaseTableFetch(
           "marketing_campaign_brevo_reconciliations",
           `?select=campaign_id,sent_count,failed_count,reconciled_at&company_id=eq.${companyId}&limit=5000`
+        ).catch(() => []),
+        supabaseTableFetch(
+          "marketing_campaign_send_runs",
+          `?select=campaign_id,recipient_count,sent_at&company_id=eq.${companyId}&limit=5000`
         ).catch(() => [])
       ]);
       const byCampaign = {};
@@ -19458,6 +19462,15 @@ const server = http.createServer(async (req, res) => {
       });
       const candidateBrevoRows = Array.from(savedBrevoReconciliationByCampaign.entries()).map(([campaignId, stats]) => [campaignId, stats]);
       const candidateBrevoStats = new Map(candidateBrevoRows);
+      const salesSendRunStats = {};
+      (Array.isArray(salesSendRuns) ? salesSendRuns : []).forEach((row) => {
+        const campaignId = String(row?.campaign_id || "").trim();
+        if (!campaignId) return;
+        if (!salesSendRunStats[campaignId]) salesSendRunStats[campaignId] = { recipients: 0, sent: 0 };
+        const recipientCount = Math.max(0, Number(row?.recipient_count || 0));
+        salesSendRunStats[campaignId].recipients += recipientCount;
+        salesSendRunStats[campaignId].sent += recipientCount;
+      });
       const nextItems = (Array.isArray(items) ? items : []).map((item) => ({
         ...item,
         stats: (() => {
@@ -19466,7 +19479,11 @@ const server = http.createServer(async (req, res) => {
           const candidateBrevo = candidateBrevoStats.get(campaignId)?.available
             ? candidateBrevoStats.get(campaignId)
             : (savedBrevoReconciliationByCampaign.get(campaignId) || null);
-          const localStats = snapshotStats || queueByCampaign[campaignId] || { recipients: 0, queued: 0, cancelled: 0, failed: 0, sent: 0 };
+          const queueStats = queueByCampaign[campaignId] || null;
+          const sendRunStats = salesSendRunStats[campaignId] || null;
+          const localStats = snapshotStats || queueStats || (sendRunStats
+            ? { recipients: sendRunStats.recipients, queued: 0, cancelled: 0, failed: 0, sent: sendRunStats.sent }
+            : { recipients: 0, queued: 0, cancelled: 0, failed: 0, sent: 0 });
           const isCandidateCampaign = /candidate|captured|recruiter[\s_-]*portal/.test(`${item?.source || ""} ${item?.audience_type || ""}`.toLowerCase());
           const candidateStats = isCandidateCampaign && candidateBrevo?.available
             ? {
