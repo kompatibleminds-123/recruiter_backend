@@ -18655,9 +18655,8 @@ const server = http.createServer(async (req, res) => {
       const coverage = normalizeInboundLeadText(body?.coverage, 500);
       const decisionMakerRelationships = normalizeInboundLeadText(body?.decisionMakerRelationships, 160);
       const additionalDetails = normalizeInboundLeadText(body?.additionalDetails, 5000);
-      const termsAccepted = body?.termsAccepted === true || String(body?.termsAccepted || "").trim().toLowerCase() === "true";
-      if (!name || !isValidMarketingRecipientEmail(email) || !phone || !partnerModel || !networkDetails || !decisionMakerRelationships || !termsAccepted) {
-        throw new Error("Please complete your contact details, partner model, network details, relationship status and terms acknowledgement.");
+      if (!name || !isValidMarketingRecipientEmail(email) || !phone || !partnerModel || !networkDetails || !decisionMakerRelationships) {
+        throw new Error("Please complete your contact details, partner model, network details and relationship status.");
       }
       const companyId = await resolveInboundLeadsCompanyId();
       const duplicateRows = await supabaseTableFetch(
