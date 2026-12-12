@@ -9149,6 +9149,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
   const isContactLibraryView = activeTab === "prospects";
   const isInboundLeadsView = activeTab === "inbound-leads";
   const selectedInboundLead = inboundLeads.find((item) => String(item?.id || "") === String(selectedInboundLeadId || "")) || null;
+  const selectedInboundLeadIsPartner = String(selectedInboundLead?.source || "").trim().toLowerCase() === "website_partner";
   const inboundLeadStatusCounts = inboundLeads.reduce((counts, item) => {
     const key = String(item?.status || "new").trim().toLowerCase() || "new";
     counts[key] = Number(counts[key] || 0) + 1;
@@ -9833,18 +9834,19 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
         <div className="page-grid">
       {activeTab === "inbound-leads" ? (
         <>
-          <Section kicker="Website enquiries" title="Share a Mandate leads">
-            <p className="muted">These are inbound website submissions only. They never enter Brevo, the Contact Library or Sales Campaigns.</p>
+          <Section kicker="Website enquiries" title="Inbound Leads">
+            <p className="muted">Hiring mandates and partner enquiries appear here. They never enter Brevo, the Contact Library or Sales Campaigns.</p>
             <div className="filter-row">
               <label><span>Status</span><select value={inboundLeadStatusFilter} onChange={(event) => setInboundLeadStatusFilter(event.target.value)}><option value="">All statuses</option><option value="new">New</option><option value="contacted">Contacted</option><option value="qualified">Qualified</option><option value="won">Won</option><option value="not_relevant">Not relevant</option></select></label>
               <button className="ghost-btn" type="button" disabled={loading} onClick={() => void loadInboundLeads().catch(setErr)}>Refresh</button>
             </div>
             <div className="table-wrap">
               <table className="dashboard-table">
-                <thead><tr><th>Contact</th><th>Company</th><th>Roles</th><th>Model</th><th>Status</th><th>Received</th><th></th></tr></thead>
+                <thead><tr><th>Contact</th><th>Type</th><th>Company</th><th>Focus</th><th>Model</th><th>Status</th><th>Received</th><th></th></tr></thead>
                 <tbody>
                   {inboundLeads.map((item) => <tr key={String(item?.id || "")}>
                     <td><strong>{item?.name || "-"}</strong><br /><small>{item?.email || "-"}<br />{item?.phone || "-"}</small></td>
+                    <td>{String(item?.source || "").trim().toLowerCase() === "website_partner" ? "Partner enquiry" : "Hiring mandate"}</td>
                     <td>{item?.company_name || "-"}</td>
                     <td>{item?.roles || "-"}</td>
                     <td>{item?.hiring_model || "-"}<br /><small>{item?.positions || ""}</small></td>
@@ -9852,7 +9854,7 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
                     <td>{item?.created_at ? new Date(item.created_at).toLocaleString() : "-"}</td>
                     <td><button className="ghost-btn" type="button" onClick={() => setSelectedInboundLeadId(String(item?.id || ""))}>View</button></td>
                   </tr>)}
-                  {!inboundLeads.length ? <tr><td colSpan="7"><div className="empty-state compact-empty">No inbound leads yet.</div></td></tr> : null}
+                  {!inboundLeads.length ? <tr><td colSpan="8"><div className="empty-state compact-empty">No inbound leads yet.</div></td></tr> : null}
                 </tbody>
               </table>
             </div>
@@ -9862,10 +9864,10 @@ function MarketingModulePage({ token, initialTab = "prospects", showInternalTabs
               <label><span>Company</span><input readOnly value={String(selectedInboundLead.company_name || "")} /></label>
               <label><span>Work email</span><input readOnly value={String(selectedInboundLead.email || "")} /></label>
               <label><span>Phone</span><input readOnly value={String(selectedInboundLead.phone || "")} /></label>
-              <label><span>Hiring model</span><input readOnly value={String(selectedInboundLead.hiring_model || "")} /></label>
-              <label><span>Number of positions</span><input readOnly value={String(selectedInboundLead.positions || "")} /></label>
-              <label><span>Roles / functions</span><input readOnly value={String(selectedInboundLead.roles || "")} /></label>
-              <label className="full"><span>Requirement details</span><textarea readOnly value={String(selectedInboundLead.requirement_details || "")} /></label>
+              <label><span>{selectedInboundLeadIsPartner ? "Partner model" : "Hiring model"}</span><input readOnly value={String(selectedInboundLead.hiring_model || "")} /></label>
+              <label><span>{selectedInboundLeadIsPartner ? "Network coverage" : "Number of positions"}</span><input readOnly value={String(selectedInboundLead.positions || "")} /></label>
+              <label className={selectedInboundLeadIsPartner ? "full" : ""}><span>{selectedInboundLeadIsPartner ? "Network / industry focus" : "Roles / functions"}</span><input readOnly value={String(selectedInboundLead.roles || "")} /></label>
+              <label className="full"><span>{selectedInboundLeadIsPartner ? "Additional details" : "Requirement details"}</span><textarea readOnly value={String(selectedInboundLead.requirement_details || "")} /></label>
               <label><span>Status</span><select value={inboundLeadDraft.status} onChange={(event) => setInboundLeadDraft((current) => ({ ...current, status: event.target.value }))}><option value="new">New</option><option value="contacted">Contacted</option><option value="qualified">Qualified</option><option value="won">Won</option><option value="not_relevant">Not relevant</option></select></label>
               <label><span>Owner</span><select value={inboundLeadDraft.ownerUserId} onChange={(event) => setInboundLeadDraft((current) => ({ ...current, ownerUserId: event.target.value }))}><option value="">Unassigned</option>{marketingSenderOptions.map((user) => <option key={String(user.id)} value={String(user.id)}>{user.label}</option>)}</select></label>
               <label className="full"><span>Internal notes</span><textarea value={inboundLeadDraft.internalNotes} onChange={(event) => setInboundLeadDraft((current) => ({ ...current, internalNotes: event.target.value }))} /></label>

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#09245a" />
+  <title>Partner With Us | Kompatible Minds</title>
+  <style>
+    :root { color:#16345f; background:#f6f8fc; font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    * { box-sizing:border-box; } body { margin:0; min-height:100vh; padding:clamp(18px,4vw,54px); background:#f6f8fc; }
+    .shell { max-width:880px; margin:auto; overflow:hidden; border:1px solid #dbe4f0; border-radius:16px; background:#fff; box-shadow:0 10px 30px rgba(20,47,92,.08); }
+    .intro { padding:clamp(28px,5vw,52px) clamp(26px,6vw,60px); color:#fff; background:linear-gradient(125deg,#09245a,#1658a7); }
+    .eyebrow { font-size:.76rem; font-weight:850; letter-spacing:.13em; text-transform:uppercase; color:#a9dcff; }
+    h1 { max-width:610px; margin:12px 0; font-size:clamp(2rem,4.2vw,3.2rem); line-height:1.08; letter-spacing:-.045em; }
+    .intro p { max-width:650px; margin:0; color:#e0efff; font-size:1rem; line-height:1.6; }
+    .models { display:flex; flex-wrap:wrap; gap:8px; margin-top:22px; } .models span { padding:7px 11px; border:1px solid rgba(255,255,255,.35); border-radius:999px; font-size:.8rem; font-weight:750; }
+    .form-panel { padding:clamp(28px,5vw,50px) clamp(26px,6vw,60px); } .form-panel h2 { margin:0 0 6px; color:#173b70; font-size:1.45rem; letter-spacing:-.03em; }
+    .form-panel > p { margin:0 0 24px; color:#677993; font-size:.92rem; } form { display:grid; gap:16px; } .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:15px; }
+    label { display:grid; gap:7px; color:#173969; font-size:.82rem; font-weight:800; } input,select,textarea { width:100%; border:1px solid #c5d8f4; border-radius:10px; outline:none; color:#112c59; background:#fff; font:inherit; } input,select { height:46px; padding:0 13px; } textarea { min-height:100px; padding:12px 13px; resize:vertical; } input:focus,select:focus,textarea:focus { border-color:#2871d8; box-shadow:0 0 0 3px rgba(40,113,216,.13); }
+    .honeypot { position:absolute; left:-10000px; opacity:0; pointer-events:none; } #status { display:none; padding:12px 14px; border-radius:10px; font-size:.9rem; font-weight:700; line-height:1.45; } #status.ok { display:block; color:#087452; background:#ecfcf4; border:1px solid #a9e7c8; } #status.error { display:block; color:#b42318; background:#fff1f0; border:1px solid #ffc6c1; }
+    .submit-row { display:flex; align-items:center; flex-wrap:wrap; gap:14px; margin-top:2px; } button { min-width:185px; border:0; border-radius:8px; color:#fff; background:#1c62d9; font:inherit; font-weight:800; padding:13px 20px; cursor:pointer; } button:hover:not(:disabled) { background:#154fae; } button:disabled { opacity:.68; cursor:wait; } .privacy { flex:1; min-width:190px; color:#71809b; font-size:.75rem; line-height:1.45; }
+    @media (max-width:540px) { body { padding:0; } .shell { border-radius:0; } .grid { grid-template-columns:1fr; } .intro,.form-panel { padding:28px 22px; } }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <section class="intro">
+      <div class="eyebrow">Kompatible Minds Partner Network</div>
+      <h1>Turn your network into a growth partnership.</h1>
+      <p>Introduce relevant hiring opportunities and partner with us on specialist recruitment, RPO and executive search. Commission ranges from 10% to 25% of annual revenue, based on the partnership model.</p>
+      <div class="models"><span>Referral Partner · 10%</span><span>Delivery Partner · 15%</span><span>Strategic Partner · 20–25%</span></div>
+    </section>
+    <section class="form-panel" aria-label="Partner enquiry form">
+      <h2>Become a partner</h2>
+      <p>Tell us about your network and preferred partnership model. Our team will review the fit and contact you.</p>
+      <form id="partner-form">
+        <div class="grid"><label>Your name *<input name="name" autocomplete="name" required maxlength="160" placeholder="Your full name" /></label><label>Work email *<input name="email" type="email" autocomplete="email" required maxlength="220" placeholder="name@company.com" /></label></div>
+        <div class="grid"><label>Phone number *<input name="phone" autocomplete="tel" required maxlength="50" placeholder="+91 98765 43210" /></label><label>Company / firm *<input name="companyName" autocomplete="organization" required maxlength="220" placeholder="Your company or consultancy" /></label></div>
+        <div class="grid"><label>Partnership model *<select name="partnerModel" required><option value="">Select a model</option><option value="Referral Partner — 10%">Referral Partner — 10%</option><option value="Delivery Partner — 15%">Delivery Partner — 15%</option><option value="Strategic Partner — 20–25%">Strategic Partner — 20–25%</option><option value="Not sure — discuss with us">Not sure — discuss with us</option></select></label><label>Network coverage<input name="coverage" maxlength="500" placeholder="e.g. India, GCCs, Europe, US" /></label></div>
+        <label>Your network / industry focus *<textarea name="networkDetails" required maxlength="1000" placeholder="e.g. CHROs in GCCs, SAP leaders, healthcare founders, technology decision-makers"></textarea></label>
+        <label>Anything else we should know?<textarea name="additionalDetails" maxlength="5000" placeholder="Share the kind of introductions, client relationships or delivery capability you bring."></textarea></label>
+        <label class="honeypot" aria-hidden="true">Please leave this field empty<input name="website" tabindex="-1" autocomplete="off" /></label>
+        <div id="turnstile"></div><div id="status" role="status"></div>
+        <div class="submit-row"><button id="submit-button" type="submit">Submit partner enquiry</button><span class="privacy">Your details go only to our partnership team. They are not added to marketing campaigns.</span></div>
+      </form>
+    </section>
+  </main>
+  <script>
+    (() => {
+      const form=document.getElementById('partner-form'), status=document.getElementById('status'), button=document.getElementById('submit-button'); let turnstileToken='';
+      const show=(message,kind)=>{ status.textContent=message; status.className=kind; };
+      fetch('/public/inbound-leads/config').then((response)=>response.json()).then((data)=>{ const siteKey=String(data?.result?.turnstileSiteKey||'').trim(); if(!siteKey)return; const script=document.createElement('script'); script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'; script.async=true; script.onload=()=>window.turnstile?.render('#turnstile',{sitekey:siteKey,callback:(token)=>{turnstileToken=token;},'expired-callback':()=>{turnstileToken='';}}); document.head.appendChild(script); }).catch(()=>{});
+      form.addEventListener('submit',async(event)=>{ event.preventDefault(); button.disabled=true; status.className=''; const payload=Object.fromEntries(new FormData(form).entries()); payload.turnstileToken=turnstileToken; try { const response=await fetch('/public/inbound-leads/partner',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)}); const raw=await response.text(); let data={}; try{data=raw?JSON.parse(raw):{};}catch{} if(!response.ok||!data?.ok)throw new Error(data?.error||raw||'We could not submit your partner enquiry. Please try again.'); form.reset(); turnstileToken=''; show('Thank you. Our partnership team will review your details and contact you shortly.','ok'); } catch(error) { show(String(error?.message||error||'We could not submit your partner enquiry. Please try again.'),'error'); } finally { button.disabled=false; } });
+    })();
+  </script>
+</body>
+</html>

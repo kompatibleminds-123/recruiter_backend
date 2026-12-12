@@ -17432,6 +17432,11 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "GET" && (requestUrl.pathname === "/partner-with-us" || requestUrl.pathname === "/partner-with-us/")) {
+    serveStaticFile(res, path.join(ROOT_PUBLIC_DIR, "partner-with-us.html"));
+    return;
+  }
+
   if (req.method === "GET" && requestUrl.pathname === "/shared/candidate") {
     serveStaticFile(res, path.join(ROOT_PUBLIC_DIR, "candidate.html"));
     return;
@@ -18619,6 +18624,62 @@ const server = http.createServer(async (req, res) => {
           roles,
           requirement_details: requirementDetails,
           source: "website_share_mandate",
+          status: "new",
+          submitted_ip_hash: crypto.createHash("sha256").update(getRequestIp(req)).digest("hex"),
+          created_at: toIsoNow(),
+          updated_at: toIsoNow()
+        },
+        prefer: "return=minimal"
+      });
+      recordPublicInboundLeadSubmission(req);
+      sendJson(res, 200, { ok: true, result: { accepted: true, duplicate: false } });
+    } catch (error) {
+      const statusCode = error?.code === "PUBLIC_INBOUND_LEAD_RATE_LIMIT" ? 429 : 400;
+      sendJson(res, statusCode, { ok: false, error: String(error?.message || error) });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && requestUrl.pathname === "/public/inbound-leads/partner") {
+    try {
+      const body = await readJsonBody(req);
+      if (String(body?.website || "").trim()) throw new Error("We could not accept this submission.");
+      assertPublicInboundLeadAllowed(req);
+      await verifyInboundLeadTurnstile(body?.turnstileToken, getRequestIp(req));
+      const name = normalizeInboundLeadText(body?.name, 160);
+      const email = normalizeMarketingEmail(body?.email || "");
+      const phone = normalizeInboundLeadText(body?.phone, 50);
+      const companyName = normalizeInboundLeadText(body?.companyName || body?.company, 220);
+      const partnerModel = normalizeInboundLeadText(body?.partnerModel, 120);
+      const networkDetails = normalizeInboundLeadText(body?.networkDetails, 1000);
+      const coverage = normalizeInboundLeadText(body?.coverage, 500);
+      const additionalDetails = normalizeInboundLeadText(body?.additionalDetails, 5000);
+      if (!name || !isValidMarketingRecipientEmail(email) || !phone || !companyName || !partnerModel || !networkDetails) {
+        throw new Error("Please complete your name, work email, phone, company, partner model and network details.");
+      }
+      const companyId = await resolveInboundLeadsCompanyId();
+      const duplicateRows = await supabaseTableFetch(
+        "inbound_leads",
+        `?select=id&company_id=eq.${encodeURIComponent(companyId)}&email=eq.${encodeURIComponent(email)}&company_name=eq.${encodeURIComponent(companyName)}&source=eq.website_partner&created_at=gte.${encodeURIComponent(new Date(Date.now() - (24 * 60 * 60 * 1000)).toISOString())}&limit=1`
+      ).catch(() => []);
+      if (Array.isArray(duplicateRows) && duplicateRows.length) {
+        sendJson(res, 200, { ok: true, result: { accepted: true, duplicate: true } });
+        return;
+      }
+      await supabaseTableFetch("inbound_leads", "?select=id", {
+        method: "POST",
+        body: {
+          id: crypto.randomUUID(),
+          company_id: companyId,
+          name,
+          email,
+          phone,
+          company_name: companyName,
+          hiring_model: partnerModel,
+          positions: coverage,
+          roles: networkDetails,
+          requirement_details: additionalDetails,
+          source: "website_partner",
           status: "new",
           submitted_ip_hash: crypto.createHash("sha256").update(getRequestIp(req)).digest("hex"),
           created_at: toIsoNow(),
