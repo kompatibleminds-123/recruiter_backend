@@ -18653,9 +18653,11 @@ const server = http.createServer(async (req, res) => {
       const partnerModel = normalizeInboundLeadText(body?.partnerModel, 120);
       const networkDetails = normalizeInboundLeadText(body?.networkDetails, 1000);
       const coverage = normalizeInboundLeadText(body?.coverage, 500);
+      const decisionMakerRelationships = normalizeInboundLeadText(body?.decisionMakerRelationships, 160);
       const additionalDetails = normalizeInboundLeadText(body?.additionalDetails, 5000);
-      if (!name || !isValidMarketingRecipientEmail(email) || !phone || !companyName || !partnerModel || !networkDetails) {
-        throw new Error("Please complete your name, work email, phone, company, partner model and network details.");
+      const termsAccepted = body?.termsAccepted === true || String(body?.termsAccepted || "").trim().toLowerCase() === "true";
+      if (!name || !isValidMarketingRecipientEmail(email) || !phone || !partnerModel || !networkDetails || !decisionMakerRelationships || !termsAccepted) {
+        throw new Error("Please complete your contact details, partner model, network details, relationship status and terms acknowledgement.");
       }
       const companyId = await resolveInboundLeadsCompanyId();
       const duplicateRows = await supabaseTableFetch(
@@ -18678,7 +18680,10 @@ const server = http.createServer(async (req, res) => {
           hiring_model: partnerModel,
           positions: coverage,
           roles: networkDetails,
-          requirement_details: additionalDetails,
+          requirement_details: [
+            `Corporate hiring decision-maker relationships: ${decisionMakerRelationships}`,
+            additionalDetails
+          ].filter(Boolean).join("\n\n"),
           source: "website_partner",
           status: "new",
           submitted_ip_hash: crypto.createHash("sha256").update(getRequestIp(req)).digest("hex"),
