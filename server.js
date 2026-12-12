@@ -18654,6 +18654,7 @@ const server = http.createServer(async (req, res) => {
       const networkDetails = normalizeInboundLeadText(body?.networkDetails, 1000);
       const coverage = normalizeInboundLeadText(body?.coverage, 500);
       const decisionMakerRelationships = normalizeInboundLeadText(body?.decisionMakerRelationships, 160);
+      const linkedinProfile = normalizeInboundLeadText(body?.linkedinProfile, 500);
       const additionalDetails = normalizeInboundLeadText(body?.additionalDetails, 5000);
       if (!name || !isValidMarketingRecipientEmail(email) || !phone || !partnerModel || !networkDetails || !decisionMakerRelationships) {
         throw new Error("Please complete your contact details, partner model, network details and relationship status.");
@@ -18681,6 +18682,7 @@ const server = http.createServer(async (req, res) => {
           roles: networkDetails,
           requirement_details: [
             `Corporate hiring decision-maker relationships: ${decisionMakerRelationships}`,
+            linkedinProfile ? `LinkedIn profile: ${linkedinProfile}` : "",
             additionalDetails
           ].filter(Boolean).join("\n\n"),
           source: "website_partner",
