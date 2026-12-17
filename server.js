@@ -21918,7 +21918,11 @@ const server = http.createServer(async (req, res) => {
         signatureLinks,
         applyLink
       });
-      const finalSubject = subject || `JD: ${String(job?.title || "Job Description").trim()}`;
+      const finalSubject = subject || [
+        "Job Description",
+        String(job?.title || "Job Description").trim(),
+        String(job?.clientName || job?.client_name || "").trim()
+      ].filter(Boolean).join(" - ");
       const attachments = [];
       if (attachJdFile) {
         if (!docxLib) throw new Error("DOCX attachment is not available on the server yet. Please redeploy and try again.");

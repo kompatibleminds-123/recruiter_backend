@@ -320,7 +320,7 @@ function FeatureLockedSection({ title = "Feature locked" }) {
     footerMaxHeightPx: 70
   },
   companyWideShortcuts: {},
-  jdEmailSubjectTemplate: "Job Description - {Role}",
+  jdEmailSubjectTemplate: "Job Description - {Role} - {Client}",
   jdEmailIntroTemplate: "Hello {Candidate}.\nGreetings !!\n\nThis is {Recruiter} from {Company}.\nIt was good to interact with you.\n\nAs discussed, please find the Job description for the {Role}.\nPlease acknowledge or confirm so we can take your candidature ahead.",
   bulkJdMailSubjectTemplate: "Job Description - {Role}",
   bulkJdMailIntroTemplate: "Hello {Candidate}.\nGreetings !!\n\nThis is {Recruiter} from {Company}.\nIt was good to interact with you.\n\nAs discussed, please find the Job description for the {Role}.\nPlease acknowledge or confirm so we can take your candidature ahead.",
@@ -469,6 +469,10 @@ function migrateCopySettings(settings = {}) {
   next.clientShareSubjectTemplate = normalizeMojibakeSymbols(next.clientShareSubjectTemplate || DEFAULT_COPY_SETTINGS.clientShareSubjectTemplate || "");
   next.clientShareSignatureText = normalizeTemplateFormatting(next.clientShareSignatureText || DEFAULT_COPY_SETTINGS.clientShareSignatureText || "");
   next.jdEmailSubjectTemplate = normalizeTemplateFormatting(next.jdEmailSubjectTemplate || DEFAULT_COPY_SETTINGS.jdEmailSubjectTemplate || "");
+  // Upgrade the former default while preserving any subject customized in Settings.
+  if (next.jdEmailSubjectTemplate === "Job Description - {Role}") {
+    next.jdEmailSubjectTemplate = DEFAULT_COPY_SETTINGS.jdEmailSubjectTemplate;
+  }
   next.jdEmailIntroTemplate = normalizeTemplateFormatting(next.jdEmailIntroTemplate || DEFAULT_COPY_SETTINGS.jdEmailIntroTemplate || "");
   next.bulkJdMailSubjectTemplate = normalizeTemplateFormatting(next.bulkJdMailSubjectTemplate || DEFAULT_COPY_SETTINGS.bulkJdMailSubjectTemplate || "");
   next.bulkJdMailIntroTemplate = normalizeTemplateFormatting(next.bulkJdMailIntroTemplate || DEFAULT_COPY_SETTINGS.bulkJdMailIntroTemplate || "");
@@ -636,6 +640,7 @@ const JD_SHARE_TEMPLATE_PLACEHOLDERS = [
   "{Candidate}",
   "{CandidateFirstName}",
   "{Role}",
+  "{Client}",
   "{Recruiter}",
   "{Company}",
   "{RecruiterEmail}",
@@ -8400,7 +8405,11 @@ function JdEmailModal({ open, jobs, value, ccSuggestions = [], onChange, onClose
   const jobOptions = Array.isArray(jobs) ? jobs : [];
   const suggestionList = Array.isArray(ccSuggestions) ? ccSuggestions : [];
   const selectedJob = jobOptions.find((job) => String(job?.id || "") === String(value?.jobId || "")) || null;
-  const previewSubject = String(value?.subject || "").trim() || `JD: ${String(selectedJob?.title || "Job Description").trim()}`;
+  const previewSubject = String(value?.subject || "").trim() || [
+    "Job Description",
+    String(selectedJob?.title || "Job Description").trim(),
+    String(selectedJob?.clientName || selectedJob?.client_name || "").trim()
+  ].filter(Boolean).join(" - ");
   const previewIntroHtml = String(value?.introText || "").trim()
     ? escapeHtml(String(value?.introText || "").trim()).replace(/\n/g, "<br/>")
     : "<span class='muted'>No intro message added.</span>";
@@ -22327,7 +22336,7 @@ function PortalApp({ token, onLogout }) {
     }
   }
 
-  function fillJdEmailTemplate(template, { candidateName, recruiterName, roleLabel, companyName, recruiterEmail, recruiterPhone }) {
+  function fillJdEmailTemplate(template, { candidateName, recruiterName, roleLabel, clientName, companyName, recruiterEmail, recruiterPhone }) {
     const tpl = String(template || "");
     const candidateFirstName = String(candidateName || "")
       .trim()
@@ -22339,12 +22348,29 @@ function PortalApp({ token, onLogout }) {
       .replace(/\{CandidateFirstName\}/gi, String(candidateFirstName || ""))
       .replace(/\{Recruiter\}/gi, String(recruiterName || ""))
       .replace(/\{Role\}/gi, String(roleLabel || ""))
+      .replace(/\{Client\}/gi, String(clientName || ""))
       .replace(/\{Company\}/gi, String(companyName || ""))
       .replace(/\{RecruiterEmail\}/gi, String(recruiterEmail || ""))
       .replace(/\{RecruiterPhone\}/gi, String(recruiterPhone || ""))
       .replace(/\{LoggedInRecruiter\}/gi, String(recruiterName || ""))
       .replace(/\{LoggedInRecruiterEmail\}/gi, String(recruiterEmail || ""))
       .replace(/\{LoggedInRecruiterPhone\}/gi, String(recruiterPhone || ""));
+  }
+
+  function buildJdEmailDefaultSubject(candidate, jobId = "") {
+    const selectedJob = (state.jobs || []).find((job) => String(job?.id || "") === String(jobId || "")) || null;
+    const roleLabel = String(selectedJob?.title || candidate?.assigned_jd_title || candidate?.assignedJdTitle || candidate?.jd_title || candidate?.jdTitle || candidate?.role || "").trim();
+    const clientName = String(selectedJob?.clientName || selectedJob?.client_name || candidate?.client_name || candidate?.clientName || candidate?.client || "").trim();
+    const subjectTpl = String(copySettings.jdEmailSubjectTemplate || DEFAULT_COPY_SETTINGS.jdEmailSubjectTemplate || "Job Description - {Role} - {Client}").trim();
+    return fillJdEmailTemplate(subjectTpl, {
+      candidateName: String(candidate?.name || candidate?.candidateName || "").trim(),
+      recruiterName: String(state.user?.name || "Recruiter").trim(),
+      roleLabel,
+      clientName,
+      companyName: String(state.user?.companyName || state.user?.company_name || "RecruitDesk").trim(),
+      recruiterEmail: recruiterUserEmail,
+      recruiterPhone: recruiterUserPhone
+    }).trim().replace(/\s+-\s*$/, "");
   }
 
   function openJdEmailModalForCandidate(candidate, defaultJobId = "") {
@@ -22360,17 +22386,20 @@ function PortalApp({ token, onLogout }) {
     const suggestedJobTitle = suggestedJobId
       ? String((state.jobs || []).find((j) => String(j?.id || "") === suggestedJobId)?.title || "").trim()
       : "";
+    const suggestedClientName = suggestedJobId
+      ? String((state.jobs || []).find((j) => String(j?.id || "") === suggestedJobId)?.clientName || "").trim()
+      : "";
     const roleLabel = suggestedJobTitle
       || String(candidate?.assigned_jd_title || candidate?.assignedJdTitle || candidate?.jd_title || candidate?.jdTitle || candidate?.role || "").trim();
     const candidateName = String(candidate?.name || candidate?.candidateName || "").trim();
     const recruiterName = String(state.user?.name || "Recruiter").trim();
     const companyName = String(state.user?.companyName || state.user?.company_name || "RecruitDesk").trim();
-    const subjectTpl = String(copySettings.jdEmailSubjectTemplate || DEFAULT_COPY_SETTINGS.jdEmailSubjectTemplate || "Job Description - {Role}").trim();
     const introTpl = String(copySettings.jdEmailIntroTemplate || DEFAULT_COPY_SETTINGS.jdEmailIntroTemplate || "").trim();
-    const defaultSubject = fillJdEmailTemplate(subjectTpl, { candidateName, recruiterName, roleLabel, companyName, recruiterEmail: recruiterUserEmail, recruiterPhone: recruiterUserPhone }).trim();
-    const baseIntro = fillJdEmailTemplate(introTpl, { candidateName, recruiterName, roleLabel, companyName, recruiterEmail: recruiterUserEmail, recruiterPhone: recruiterUserPhone }).trim();
     const clientLabel = String(candidate?.client_name || candidate?.clientName || candidate?.client || "").trim();
-    const roleLine = [roleLabel, clientLabel].filter(Boolean).join(" for ");
+    const jdClientName = suggestedClientName || clientLabel;
+    const defaultSubject = buildJdEmailDefaultSubject(candidate, suggestedJobId);
+    const baseIntro = fillJdEmailTemplate(introTpl, { candidateName, recruiterName, roleLabel, clientName: jdClientName, companyName, recruiterEmail: recruiterUserEmail, recruiterPhone: recruiterUserPhone }).trim();
+    const roleLine = [roleLabel, jdClientName].filter(Boolean).join(" for ");
     const loadedSignature = normalizeLoadedSignatureValue(smtpSettings.signatureHtml || "", smtpSettings.signatureText || "");
     const recruiterSignatureText = String(loadedSignature.signatureText || "").trim();
     const signatureText = recruiterSignatureText;
@@ -22442,8 +22471,10 @@ function PortalApp({ token, onLogout }) {
     setStatus("workspace", "Sending JD email...", "ok");
     setJdEmailModalStatus({ message: "Sending email...", kind: "ok" });
     try {
-      const jobTitle = String((state.jobs || []).find((j) => String(j.id) === jobId)?.title || "Job Description").trim();
-      const subject = String(jdEmailModal.subject || "").trim() || `JD: ${jobTitle}`;
+      const selectedJob = (state.jobs || []).find((j) => String(j.id) === jobId) || {};
+      const jobTitle = String(selectedJob?.title || "Job Description").trim();
+      const jobClient = String(selectedJob?.clientName || selectedJob?.client_name || candidate?.client_name || candidate?.clientName || "").trim();
+      const subject = String(jdEmailModal.subject || "").trim() || ["Job Description", jobTitle, jobClient].filter(Boolean).join(" - ");
       const normalizedSignature = normalizeLoadedSignatureValue(jdEmailModal.signatureHtml || smtpSettings.signatureHtml || "", jdEmailModal.signatureText || smtpSettings.signatureText || "");
       await api("/company/jds/send-email", token, "POST", {
         jobId,
@@ -35220,7 +35251,11 @@ function buildJourneyText(assessment, contactAttempts = [], candidate = null) {
         jobs={state.jobs}
         value={jdEmailModal}
         ccSuggestions={jdEmailCcSuggestions}
-        onChange={(key, val) => setJdEmailModal((current) => ({ ...current, [key]: val }))}
+        onChange={(key, val) => setJdEmailModal((current) => (
+          key === "jobId"
+            ? { ...current, jobId: val, subject: buildJdEmailDefaultSubject(current.candidate, val) }
+            : { ...current, [key]: val }
+        ))}
         onClose={() => { setJdEmailModal({ open: false, candidate: null, to: "", cc: String((jdEmailCcSuggestions || [])[0] || defaultJdEmailCc || "").trim(), subject: "", introText: "", jobId: "", attachJdFile: true, signatureHtml: "", signatureText: "", signatureLinks: [] }); setJdEmailModalStatus({ message: "", kind: "" }); }}
         onSend={() => void sendCandidateJdEmail()}
         busy={jdEmailBusy}
