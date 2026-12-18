@@ -1884,6 +1884,34 @@ function parseMultiChipTokens(value) {
     .filter(Boolean);
 }
 
+function normalizeClientComparisonLabel(value = "") {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+function getClientComparisonAliases(value = "") {
+  const raw = String(value || "").trim();
+  if (!raw) return [];
+  const aliases = new Set([normalizeClientComparisonLabel(raw)]);
+  const outsideParentheses = normalizeClientComparisonLabel(raw.replace(/\([^)]*\)/g, " "));
+  if (outsideParentheses) aliases.add(outsideParentheses);
+  for (const match of raw.matchAll(/\(([^)]*)\)/g)) {
+    const alias = normalizeClientComparisonLabel(match[1]);
+    if (alias) aliases.add(alias);
+  }
+  return Array.from(aliases).filter((alias) => alias.length >= 3);
+}
+
+function clientLabelsMatch(selectedLabel, recordLabel) {
+  const selectedAliases = getClientComparisonAliases(selectedLabel);
+  const recordAliases = new Set(getClientComparisonAliases(recordLabel));
+  return selectedAliases.some((alias) => recordAliases.has(alias));
+}
+
 function toTimestampSafe(value) {
   const raw = String(value || "").trim();
   if (!raw) return NaN;
@@ -17060,7 +17088,7 @@ function PortalApp({ token, onLogout }) {
         if (quickDateFrom && (!quickDateKey || quickDateKey < quickDateFrom)) return false;
         if (quickDateTo && (!quickDateKey || quickDateKey > quickDateTo)) return false;
       }
-      if (quickClientValue && normalizedClientValue !== quickClientValue) return false;
+      if (quickClientValue && !clientLabelsMatch(quickClientLabel, candidateQuickFiltersApplied.client)) return false;
       if (quickRecruiterValue && normalizedRecruiterValue !== quickRecruiterValue) return false;
       if (quickJdValue && normalizedJdValue !== quickJdValue) return false;
       if (candidateStructuredFilters.minExperience && (years == null || years < minYears)) return false;
@@ -17080,8 +17108,8 @@ function PortalApp({ token, onLogout }) {
       }
       if (candidateStructuredFilters.currentCompany && !companyHay.includes(String(candidateStructuredFilters.currentCompany).trim().toLowerCase())) return false;
       if (candidateStructuredFilters.targetLabel && !roleHay.includes(String(candidateStructuredFilters.targetLabel).trim().toLowerCase())) return false;
-      const selectedClients = parseMultiChipTokens(candidateStructuredFilters.client).map((item) => item.toLowerCase());
-      if (selectedClients.length && !selectedClients.includes(normalizedClientValue)) return false;
+      const selectedClients = parseMultiChipTokens(candidateStructuredFilters.client);
+      if (selectedClients.length && !selectedClients.some((item) => clientLabelsMatch(item, quickClientLabel))) return false;
       if (candidateStructuredFilters.minCurrentCtc && (currentCtc == null || currentCtc < minCurrentCtc)) return false;
       if (candidateStructuredFilters.maxCurrentCtc && (currentCtc == null || currentCtc > maxCurrentCtc)) return false;
       if (candidateStructuredFilters.minExpectedCtc && (expectedCtc == null || expectedCtc < minExpectedCtc)) return false;
@@ -17194,7 +17222,7 @@ function PortalApp({ token, onLogout }) {
         const roleValue = String(row?.role || "").trim().toLowerCase();
         const dateValue = String(row?.date || row?.dateOfJoining || "").trim();
         const dateKey = dateValue ? dateValue.slice(0, 10) : "";
-        if (quickClientValue && clientValue !== quickClientValue) return false;
+        if (quickClientValue && !clientLabelsMatch(filters?.client, row?.client)) return false;
         if (quickRecruiterValue && recruiterValue !== quickRecruiterValue) return false;
         if (quickJdValue && !roleValue.includes(quickJdValue)) return false;
         if (quickDateFrom && (!dateKey || dateKey < quickDateFrom)) return false;
@@ -17433,8 +17461,8 @@ function PortalApp({ token, onLogout }) {
   }, [activeCandidateQuickChipId, candidateSmartChipRowsEffective, candidateUniverse]);
   const databaseFiltersActive = !candidateHasSmartChipSelection && (candidateStructuredFiltersActive || candidateQuickFiltersActive);
   const databaseSearchResultsMode = !candidateHasSmartChipSelection && candidateSearchMode === "search";
-  const databaseServerQueryMode = false;
-  const databaseAllMode = !candidateHasSmartChipSelection;
+  const databaseServerQueryMode = databaseSearchResultsMode;
+  const databaseAllMode = !candidateHasSmartChipSelection && !databaseServerQueryMode;
   const safeDatabasePageSize = [10, 25, 50].includes(Number(candidatePageSize || 10)) ? Number(candidatePageSize || 10) : 10;
   const databaseChipItems = useMemo(() => (
     Array.isArray(candidateVisibleChipRows)
@@ -17443,7 +17471,9 @@ function PortalApp({ token, onLogout }) {
   ), [candidateVisibleChipRows]);
   const databaseRenderedTotal = candidateHasSmartChipSelection
     ? databaseChipItems.length
-    : Math.max(0, Array.isArray(candidateUniverse) ? candidateUniverse.length : 0);
+    : databaseServerQueryMode
+      ? Math.max(0, Number(databaseQueryMeta?.total || 0))
+      : Math.max(0, Array.isArray(candidateUniverse) ? candidateUniverse.length : 0);
   const totalCandidatePages = Math.max(1, Math.ceil(databaseRenderedTotal / Math.max(1, safeDatabasePageSize)));
   const databaseRenderedItems = useMemo(() => {
     if (candidateHasSmartChipSelection) {
@@ -17452,11 +17482,14 @@ function PortalApp({ token, onLogout }) {
       const offset = (safePage - 1) * safeDatabasePageSize;
       return rows.slice(offset, offset + safeDatabasePageSize);
     }
+    if (databaseServerQueryMode) {
+      return Array.isArray(databaseQueryItems) ? databaseQueryItems : [];
+    }
     const rows = Array.isArray(candidateUniverse) ? candidateUniverse : [];
     const safePage = Math.max(1, Number(candidatePage || 1));
     const offset = (safePage - 1) * safeDatabasePageSize;
     return rows.slice(offset, offset + safeDatabasePageSize);
-  }, [candidateHasSmartChipSelection, databaseChipItems, candidateUniverse, candidatePage, safeDatabasePageSize]);
+  }, [candidateHasSmartChipSelection, databaseChipItems, candidateUniverse, candidatePage, databaseQueryItems, databaseServerQueryMode, safeDatabasePageSize]);
   const databaseExportSourceItems = useMemo(() => (
     candidateHasSmartChipSelection
       ? databaseChipItems
@@ -22004,6 +22037,10 @@ function PortalApp({ token, onLogout }) {
     setCandidateSearchBusy(true);
     setCandidatePendingScrollTarget("database");
     setCandidateQuickChipIds([]);
+    setCandidateQuickFiltersDraft(EMPTY_CANDIDATE_QUICK_FILTERS);
+    setCandidateQuickFiltersApplied(EMPTY_CANDIDATE_QUICK_FILTERS);
+    setCandidateSmartDateFrom("");
+    setCandidateSmartDateTo("");
     setCandidateSearchDebug(null);
     const localBooleanQuery = hasKeywordBuilder ? keywordDrivenBoolean : rawInput;
     setCandidateSearchingAs(localBooleanQuery);

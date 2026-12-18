@@ -8989,6 +8989,34 @@ function parseMultiChipTokens(value) {
     .filter(Boolean);
 }
 
+function normalizeClientComparisonLabel(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+function getClientComparisonAliases(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return [];
+  const aliases = new Set([normalizeClientComparisonLabel(raw)]);
+  const outsideParentheses = normalizeClientComparisonLabel(raw.replace(/\([^)]*\)/g, " "));
+  if (outsideParentheses) aliases.add(outsideParentheses);
+  for (const match of raw.matchAll(/\(([^)]*)\)/g)) {
+    const alias = normalizeClientComparisonLabel(match[1]);
+    if (alias) aliases.add(alias);
+  }
+  return Array.from(aliases).filter((alias) => alias.length >= 3);
+}
+
+function clientLabelsMatch(selectedLabel, recordLabel) {
+  const selectedAliases = getClientComparisonAliases(selectedLabel);
+  const recordAliases = new Set(getClientComparisonAliases(recordLabel));
+  return selectedAliases.some((alias) => recordAliases.has(alias));
+}
+
 function bucketNoticeDays(days) {
   if (days == null || !Number.isFinite(Number(days))) return "";
   const value = Number(days);
@@ -9823,8 +9851,8 @@ function databaseSmartChipRowMatchesFrontendFilters(item, filters = {}) {
   }
   if (normalizedFilters.currentCompany && !companyHay.includes(String(normalizedFilters.currentCompany).trim().toLowerCase())) return false;
   if (normalizedFilters.targetLabel && !roleHay.includes(String(normalizedFilters.targetLabel).trim().toLowerCase())) return false;
-  const selectedClients = parseMultiChipTokens(normalizedFilters.client).map((entry) => entry.toLowerCase());
-  if (selectedClients.length && !selectedClients.includes(normalizedClientValue)) return false;
+  const selectedClients = parseMultiChipTokens(normalizedFilters.client);
+  if (selectedClients.length && !selectedClients.some((entry) => clientLabelsMatch(entry, clientValue))) return false;
   if (normalizedFilters.minCurrentCtcLpa != null && normalizedFilters.minCurrentCtcLpa !== "" && (currentCtc == null || currentCtc < Number(normalizedFilters.minCurrentCtcLpa))) return false;
   if (normalizedFilters.maxCurrentCtcLpa != null && normalizedFilters.maxCurrentCtcLpa !== "" && (currentCtc == null || currentCtc > Number(normalizedFilters.maxCurrentCtcLpa))) return false;
   if (normalizedFilters.minExpectedCtcLpa != null && normalizedFilters.minExpectedCtcLpa !== "" && (expectedCtc == null || expectedCtc < Number(normalizedFilters.minExpectedCtcLpa))) return false;
@@ -9858,8 +9886,8 @@ function databaseQuickChipRowMatchesSharedFilters(item, filters = {}) {
   const recruiterValue = getDatabaseQuickFilterRecruiterValue(item).toLowerCase();
   const jdValue = getDatabaseQuickFilterJdValue(item).toLowerCase();
 
-  const selectedClients = parseMultiChipTokens(normalizedFilters.client).map((entry) => entry.toLowerCase());
-  if (selectedClients.length && !selectedClients.includes(clientValue)) return false;
+  const selectedClients = parseMultiChipTokens(normalizedFilters.client);
+  if (selectedClients.length && !selectedClients.some((entry) => clientLabelsMatch(entry, getDatabaseQuickFilterClientValue(item)))) return false;
 
   const selectedRecruiters = parseMultiChipTokens(normalizedFilters.recruiter || normalizedFilters.recruiterName).map((entry) => entry.toLowerCase());
   if (selectedRecruiters.length && !selectedRecruiters.includes(recruiterValue)) return false;
@@ -10760,8 +10788,7 @@ async function buildDatabaseQueryRowsForUser({ user, filters = {}, searchMode = 
     getAssessmentsUniverseForUser(user),
     listCompanyJobs(user.companyId, user.id)
   ]);
-  const universe = buildCandidateSearchUniverse(candidates, assessments, jobs)
-    .filter((item) => item?.sourceType !== "assessment_only");
+  const universe = buildCandidateSearchUniverse(candidates, assessments, jobs);
   const rows = universe.filter((item) => {
     if (normalizedSearchMode === "search" && searchSet.size) {
       const ids = [
@@ -18778,9 +18805,10 @@ const server = http.createServer(async (req, res) => {
       const campaignIds = (Array.isArray(campaigns) ? campaigns : []).map((item) => String(item?.id || "").trim()).filter(Boolean);
       const campaignInClause = campaignIds.map((id) => `"${id.replace(/"/g, "")}"`).join(",");
       const [prospects, queue, events] = await Promise.all([
-        supabaseTableFetch(
+        supabaseTableFetchAll(
           "marketing_prospects",
-          `?select=id,status&company_id=eq.${companyId}${buildMarketingOwnerFilter(actor, "created_by")}&source=neq.db_campaign_only&limit=5000`
+          `?select=id,status&company_id=eq.${companyId}${buildMarketingOwnerFilter(actor, "created_by")}&source=neq.db_campaign_only`,
+          { method: "GET", pageSize: 1000, maxPages: 100 }
         ),
         campaignIds.length
           ? supabaseTableFetch("marketing_campaign_prospects", `?select=id,state&company_id=eq.${companyId}&campaign_id=in.(${campaignInClause})${queueDateFilters ? `&${queueDateFilters}` : ""}&limit=5000`)
@@ -18819,9 +18847,10 @@ const server = http.createServer(async (req, res) => {
       const offset = (page - 1) * limit;
       const q = String(requestUrl.searchParams.get("q") || "").trim().toLowerCase();
       const categoryFilter = String(requestUrl.searchParams.get("category") || "").trim().toLowerCase();
-      const rows = await supabaseTableFetch(
+      const rows = await supabaseTableFetchAll(
         "marketing_prospects",
-        `?select=id,name,email,phone,company_name,designation,category,categories,status,updated_at,source&company_id=eq.${companyId}${buildMarketingOwnerFilter(actor, "created_by")}&source=neq.db_campaign_only&order=updated_at.desc&limit=5000`
+        `?select=id,name,email,phone,company_name,designation,category,categories,status,updated_at,source&company_id=eq.${companyId}${buildMarketingOwnerFilter(actor, "created_by")}&source=neq.db_campaign_only&order=updated_at.desc`,
+        { method: "GET", pageSize: 1000, maxPages: 100 }
       );
       const filtered = (Array.isArray(rows) ? rows : []).filter((item) => {
         if (categoryFilter) {
@@ -18860,9 +18889,10 @@ const server = http.createServer(async (req, res) => {
     try {
       const actor = await requireSessionUser(getBearerToken(req));
       const companyId = encodeURIComponent(String(actor.companyId || "").trim());
-      const rows = await supabaseTableFetch(
+      const rows = await supabaseTableFetchAll(
         "marketing_prospects",
-        `?select=id,category,categories,status,email&company_id=eq.${companyId}${buildMarketingOwnerFilter(actor, "created_by")}&source=neq.db_campaign_only&limit=5000`
+        `?select=id,category,categories,status,email&company_id=eq.${companyId}${buildMarketingOwnerFilter(actor, "created_by")}&source=neq.db_campaign_only`,
+        { method: "GET", pageSize: 1000, maxPages: 100 }
       );
       const statusCounts = {};
       const categoryCounts = new Map();
@@ -19952,9 +19982,10 @@ const server = http.createServer(async (req, res) => {
       if (!category) throw new Error("Category is required.");
       const companyId = encodeURIComponent(String(actor.companyId || "").trim());
       const desiredCategory = category.toLowerCase();
-      const prospectRows = await supabaseTableFetch(
+      const prospectRows = await supabaseTableFetchAll(
         "marketing_prospects",
-        `?select=id,email,category,categories,status&company_id=eq.${companyId}${buildMarketingOwnerFilter(actor, "created_by")}&source=neq.db_campaign_only&limit=5000`
+        `?select=id,email,category,categories,status&company_id=eq.${companyId}${buildMarketingOwnerFilter(actor, "created_by")}&source=neq.db_campaign_only`,
+        { method: "GET", pageSize: 1000, maxPages: 100 }
       );
       const matches = (Array.isArray(prospectRows) ? prospectRows : []).filter((prospect) => {
         if (String(prospect?.status || "").trim().toLowerCase() !== "active") return false;
