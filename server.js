@@ -5759,7 +5759,7 @@ async function listCapturedForUser(user, options = {}) {
     }
     if (filters.dateFrom) baseFilterParts.push(`created_at=gte.${encodeURIComponent(`${filters.dateFrom}T00:00:00.000Z`)}`);
     if (filters.dateTo) baseFilterParts.push(`created_at=lte.${encodeURIComponent(`${filters.dateTo}T23:59:59.999Z`)}`);
-    if (filters.clients.length) baseFilterParts.push(`client_name=in.(${filters.clients.map((item) => encodeURIComponent(item)).join(",")})`);
+    if (filters.clients.length) baseFilterParts.push(`client_name=in.(${filters.clients.map((item) => encodeURIComponent(`"${String(item).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`)).join(",")})`);
     if (filters.jdIds.length) {
       const jobIdClause = buildJobIdFilterQueryClause(filters.jdIds, ["assigned_jd_id"]);
       if (jobIdClause) baseFilterParts.push(jobIdClause);

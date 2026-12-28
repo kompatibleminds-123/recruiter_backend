@@ -17630,6 +17630,10 @@ function PortalApp({ token, onLogout }) {
     const meta = { clients: new Set(), sources: new Set(), outcomes: new Set(), assignedTo: new Set(), capturedBy: new Set() };
     const currentUserName = String(state.user?.name || "").trim();
     const isAdmin = String(state.user?.role || "").toLowerCase() === "admin";
+    jobClientUniverse.forEach((job) => {
+      const label = String(job?.clientName || job?.client_name || "").trim();
+      if (label) meta.clients.add(label);
+    });
     const clientUniverse = Array.isArray(state.dashboard?.availableClients) ? state.dashboard.availableClients : [];
     clientUniverse.forEach((item) => {
       const label = String(item || "").trim();
@@ -17679,7 +17683,7 @@ function PortalApp({ token, onLogout }) {
       ),
       activeStates: ["Active", "Inactive"]
     };
-  }, [capturedAssessmentMap, capturedOptionPool, state.user, state.users, resolveCapturedAssessment, getClientScopedActiveJobTitles, candidateFilters.clients]);
+  }, [capturedAssessmentMap, capturedOptionPool, state.user, state.users, state.dashboard?.availableClients, jobClientUniverse, resolveCapturedAssessment, getClientScopedActiveJobTitles, candidateFilters.clients]);
 
   useEffect(() => {
     setAssessmentFilters((current) => {
